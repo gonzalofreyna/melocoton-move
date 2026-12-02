@@ -438,16 +438,61 @@ export default function MatCustomizer() {
     : "#554b46";
   const matY = Math.round(stageHeight * 0.06);
   const engravingGeometry = (item: EngravingItem) => {
-    const requestedPx = item.sizeCm * matHeight / matDimensions.height;
-    const estimatedCharsWidth = [...item.text.trim()].reduce((sum,ch) => sum + (ch === " " ? .32 : .58), 0);
-    const actualFontSize = Math.min(requestedPx, matWidth * .90 / Math.max(1, estimatedCharsWidth));
-    const width = Math.min(matWidth * .90, Math.max(actualFontSize, estimatedCharsWidth * actualFontSize));
-    const height = Math.max(8, actualFontSize * 1.35);
-    const left = (matWidth - width) * item.x / 100;
-    const top = (matHeight - height) * item.y / 100;
-    return {width,height,left,top,fontSize:actualFontSize,xCm:Number((left/matWidth*matDimensions.width).toFixed(1)),
-      yCm:Number((top/matHeight*matDimensions.height).toFixed(1)),
-      effectiveSizeCm:Number((actualFontSize/matHeight*matDimensions.height).toFixed(1))};
+    // Use physical proportions and a conservative printable rectangle inside
+    // the curved ends. Rotation is included in the bounds.
+    const pxPerCm = matHeight / matDimensions.height;
+    const margin = Math.max(2, pxPerCm * 1.5);
+    const topInset = (shape === "clasico" ? 10 : matWidth / 2) + margin;
+    const bottomInset = (shape === "capsula" ? matWidth / 2 : 10) + margin;
+    const safeW = Math.max(1, matWidth - 2 * margin);
+    const safeH = Math.max(1, matHeight - topInset - bottomInset);
+    const angle = item.rotation * Math.PI / 180;
+    const c = Math.abs(Math.cos(angle)), sn = Math.abs(Math.sin(angle));
+    const ctx = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
+    const layout = (fontSize: number) => {
+      if (ctx) ctx.font = `${fontSize}px ${engravingFonts[item.font]}`;
+      const measure = (value: string) => ctx ? ctx.measureText(value).width : [...value].length * fontSize;
+      const maxLine = Math.max(1, safeW - fontSize * .4);
+      const lines: string[] = [];
+      for (const paragraph of item.text.trim().split("\n")) {
+        let line = "";
+        for (const word of paragraph.split(/(\s+)/)) {
+          if (line && measure(line + word) > maxLine) {
+            lines.push(line.trimEnd());
+            line = "";
+          }
+          for (const char of word) {
+            if (line && measure(line + char) > maxLine) {
+              lines.push(line.trimEnd());
+              line = "";
+            }
+            line += char;
+          }
+        }
+        lines.push(line.trimEnd());
+      }
+      const width = Math.max(fontSize, ...lines.map(measure)) + fontSize * .4;
+      const height = Math.max(1, lines.length) * fontSize * 1.35;
+      return { width, height, displayText: lines.join("\n"), fontSize,
+        boundW: width * c + height * sn, boundH: width * sn + height * c };
+    };
+    let fontSize = Math.max(.1, item.sizeCm * pxPerCm);
+    let g = layout(fontSize);
+    for (let i = 0; i < 60 && (g.boundW > safeW || g.boundH > safeH); i++) {
+      fontSize *= .9;
+      g = layout(fontSize);
+    }
+    const minX = margin + g.boundW / 2;
+    const minY = topInset + g.boundH / 2;
+    const travelX = Math.max(0, safeW - g.boundW);
+    const travelY = Math.max(0, safeH - g.boundH);
+    const clamp = (v: number) => Math.max(0, Math.min(100, v));
+    const centerX = minX + travelX * clamp(item.x) / 100;
+    const centerY = minY + travelY * clamp(item.y) / 100;
+    return { ...g, centerX, centerY, minX, minY, travelX, travelY,
+      xCm: Number(((centerX - g.width / 2) / matWidth * matDimensions.width).toFixed(1)),
+      yCm: Number(((centerY - g.height / 2) / matHeight * matDimensions.height).toFixed(1)),
+      effectiveSizeCm: Number((fontSize / pxPerCm).toFixed(1)) };
   };
 
   const selectedLogo = logos.find((logo) => logo.id === selectedLogoId);
@@ -872,7 +917,7 @@ export default function MatCustomizer() {
                   <p className="mb-3 text-sm text-gray-600">Elige cómo quieres personalizarlo. Puedes usar las dos opciones.</p>
                   <div className="grid grid-cols-2 gap-2">
                     <button type="button" aria-pressed={personalizeMode === "text"} onClick={() => setPersonalizeMode("text")}
-                      className={`min-h-12 rounded-xl border px-2 text-sm font-semibold ${personalizeMode === "text" ? "border-brand-wine bg-brand-sand" : "border-gray-200"}`}>Escribir nombre</button>
+                      className={`min-h-12 rounded-xl border px-2 text-sm font-semibold ${personalizeMode === "text" ? "border-brand-wine bg-brand-sand" : "border-gray-200"}`}>Escribir texto</button>
                     <button type="button" aria-pressed={personalizeMode === "logo"} onClick={() => setPersonalizeMode("logo")}
                       className={`min-h-12 rounded-xl border px-2 text-sm font-semibold ${personalizeMode === "logo" ? "border-brand-wine bg-brand-sand" : "border-gray-200"}`}>Subir logo</button>
                   </div>
@@ -884,9 +929,9 @@ export default function MatCustomizer() {
                             <label htmlFor={`mat-text-${item.id}`} className="text-sm font-semibold">Nombre o frase {engravings.length > 1 ? index + 1 : ""}</label>
                             {(item.text || engravings.length > 1) && <button type="button" onClick={() => removeText(item.id)} className="min-h-10 text-xs font-semibold text-red-700">Eliminar</button>}
                           </div>
-                          <input id={`mat-text-${item.id}`} type="text" maxLength={120} value={item.text}
+                          <textarea id={`mat-text-${item.id}`} rows={3} maxLength={120} value={item.text}
                             onFocus={() => setSelectedTextId(item.id)} onChange={e => updateText(item.id, {text:e.target.value})}
-                            placeholder="Ej. Ana Victoria" className="mt-1 min-h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-base" />
+                            placeholder="Ej. Ana Victoria o una dedicatoria" className="mt-1 min-h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-base" />
                           <div className="mt-3 grid grid-cols-2 gap-2">
                             <label className="text-xs font-semibold">Estilo de letra
                               <select value={item.font} onChange={e=>updateText(item.id,{font:e.target.value as EngravingItem["font"]})}
@@ -902,13 +947,13 @@ export default function MatCustomizer() {
                               </select>
                             </label>
                           </div>
-                          <details className="mt-3 text-sm text-gray-600">
-                            <summary className="cursor-pointer py-2 font-medium">Ajustar tamaño (opcional)</summary>
-                            <label className="mt-2 block text-xs">Tamaño de letra
+                          <div className="mt-3 text-sm text-gray-600">
+                            <p className="text-right text-xs">{item.text.length}/120 caracteres</p>
+                            <label className="mt-2 block text-xs">Tamaño de letra: {engravingGeometry(item).effectiveSizeCm} cm
                               <input type="range" min="0.5" max="6" step="0.1" value={item.sizeCm}
                                 onChange={e=>updateText(item.id,{sizeCm:Number(e.target.value)})} className="mt-2 w-full accent-brand-wine"/>
                             </label>
-                          </details>
+                          <p className="mt-1 text-xs">El texto se ajusta automáticamente al espacio disponible.</p></div>
                         </div>
                       ))}
                       <button type="button" onClick={addText} className="min-h-11 w-full rounded-xl border border-brand-wine text-sm font-semibold text-brand-wine">+ Añadir otro texto</button>
@@ -923,7 +968,7 @@ export default function MatCustomizer() {
                       </label>
                       {uploadMessage && <p role="status" className="text-sm text-green-700">{uploadMessage}</p>}
                       {logos.length > 0 && <p className="text-sm font-semibold text-gray-700">{logos.length} {logos.length === 1 ? "archivo cargado" : "archivos cargados"} ✓</p>}
-                      <button type="button" onClick={()=>setPersonalizeMode("text")} className="min-h-11 w-full text-sm font-medium text-brand-wine">También quiero escribir un nombre →</button>
+                      <button type="button" onClick={()=>setPersonalizeMode("text")} className="min-h-11 w-full text-sm font-medium text-brand-wine">También quiero escribir un texto →</button>
                     </div>
                   )}
                 </div>
@@ -1234,19 +1279,20 @@ export default function MatCustomizer() {
 
                       {engravings.filter(t => t.text.trim()).map(item => {
                         const g = engravingGeometry(item);
-                        return <KonvaText key={item.id} text={item.text.trim()} rotation={item.rotation}
-                          x={matX+g.left} y={matY+g.top} width={g.width} height={g.height}
-                          fontFamily={engravingFonts[item.font]} fontSize={g.fontSize}
-                          fill={engravingColor} align="center" verticalAlign="middle" wrap="word"
+                        return <KonvaText key={item.id} text={g.displayText} rotation={item.rotation}
+                          x={matX+g.centerX} y={matY+g.centerY} width={g.width} height={g.height}
+                          offsetX={g.width/2} offsetY={g.height/2}
+                          fontFamily={engravingFonts[item.font]} fontSize={g.fontSize} lineHeight={1.35}
+                          fill={engravingColor} align="center" verticalAlign="middle" wrap="none"
                           draggable onClick={() => setSelectedTextId(item.id)} onTap={() => setSelectedTextId(item.id)}
                           dragBoundFunc={pos => ({
-                            x: Math.max(matX + matWidth*.02,Math.min(matX+matWidth*.98-g.width,pos.x)),
-                            y: Math.max(matY + matHeight*.12,Math.min(matY+matHeight*.95-g.height,pos.y)),
+                            x: Math.max(matX+g.minX, Math.min(matX+g.minX+g.travelX,pos.x)),
+                            y: Math.max(matY+g.minY, Math.min(matY+g.minY+g.travelY,pos.y)),
                           })}
                           onDragEnd={e => updateText(item.id,{
                             position:"libre",
-                            x:Math.round((e.target.x()-matX)/(matWidth-g.width)*1000)/10,
-                            y:Math.round((e.target.y()-matY)/(matHeight-g.height)*1000)/10,
+                            x:g.travelX ? Math.max(0,Math.min(100,(e.target.x()-matX-g.minX)/g.travelX*100)) : 50,
+                            y:g.travelY ? Math.max(0,Math.min(100,(e.target.y()-matY-g.minY)/g.travelY*100)) : 50,
                           })}
                         />;
                       })}
