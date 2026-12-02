@@ -947,13 +947,13 @@ export default function MatCustomizer() {
                               </select>
                             </label>
                           </div>
-                          <details className="mt-3 text-sm text-gray-600">
-                            <summary className="cursor-pointer py-2 font-medium">Ajustar tamaño (opcional)</summary>
+                          <div className="mt-3 text-sm text-gray-600">
+                            <p className="text-right text-xs">{item.text.length}/120 caracteres</p>
                             <label className="mt-2 block text-xs">Tamaño de letra: {engravingGeometry(item).effectiveSizeCm} cm
                               <input type="range" min="0.5" max="6" step="0.1" value={item.sizeCm}
                                 onChange={e=>updateText(item.id,{sizeCm:Number(e.target.value)})} className="mt-2 w-full accent-brand-wine"/>
                             </label>
-                          </details>
+                          <p className="mt-1 text-xs">El texto se ajusta automáticamente al espacio disponible.</p></div>
                         </div>
                       ))}
                       <button type="button" onClick={addText} className="min-h-11 w-full rounded-xl border border-brand-wine text-sm font-semibold text-brand-wine">+ Añadir otro texto</button>
