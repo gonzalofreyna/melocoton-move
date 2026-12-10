@@ -65,7 +65,7 @@ export default function StudioDesignControls(p:Props) {
           </label>
           <div className="mt-1 grid grid-cols-3 gap-1.5" aria-label="Alineación">
             <button type="button" className={action} onClick={()=>p.onPlace("top")}><ArrowUp size={15}/> Arriba</button>
-            <button type="button" className={action} onClick={()=>p.onPlace("center")}><AlignCenter size={15}/> Centrar</button>
+            <button type="button" className={action} aria-label="Centrar horizontalmente" title="Centrar sin cambiar la posición vertical" onClick={()=>p.onPlace("center")}><AlignCenter size={15}/> Centrar</button>
             <button type="button" className={action} onClick={()=>p.onPlace("bottom")}><ArrowDown size={15}/> Abajo</button>
           </div>
           <div className="mt-2 flex items-center justify-between gap-2">
@@ -84,6 +84,7 @@ export default function StudioDesignControls(p:Props) {
             <label className="mt-2 block text-xs">Vertical · {Math.round(p.position.y*100)}%
               <input aria-label="Posición vertical" type="range" min="0" max="100" step="1" value={p.position.y*100} onChange={e=>p.onPosition(p.position.x,Number(e.target.value)/100)} className="mt-1 w-full accent-[#d8b7a6]"/>
             </label>
+            <p className="mt-1 text-[10px] text-white/55">La posición se limita al contorno del mat según el tamaño y giro del grabado.</p>
             <label className="mt-2 block text-xs">Rotación precisa · {Math.round(p.rotation)}°
               <input aria-label="Rotación precisa" type="range" min="-180" max="180" step="5" value={p.rotation} onChange={e=>p.onRotate(Number(e.target.value))} className="mt-1 w-full accent-[#d8b7a6]"/>
             </label>

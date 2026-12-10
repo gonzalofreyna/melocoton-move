@@ -15,7 +15,7 @@ import jsPDF from "jspdf";
 import dynamic from "next/dynamic";
 import { StudioShapePicker, StudioFinishPicker } from "./mat-studio/StudioOptions";
 import { MAT_DIMENSIONS, MAT_THICKNESS_MM, MAT_PRICE, type MatShape, type MatFinish } from "../lib/mat-config";
-import { logoLayout, clamp, type LogoItem, type StudioElement } from "./mat-studio/design-layout";
+import { logoLayout, printablePosition, type LogoItem, type StudioElement } from "./mat-studio/design-layout";
 import StudioDesignControls from "./mat-studio/StudioDesignControls";
 
 const MatStudioView = dynamic(() => import("./mat-studio/MatStudioView"), {
@@ -47,8 +47,9 @@ function getMatRadius(shape: MatShape, width: number) {
   return [width / 2, width / 2, bottom, bottom];
 }
 
-function LogoImage({logo, layout, matWidth, matHeight, matX, matY, tintColor, onSelect, onMove}:{
+function LogoImage({logo, shape, layout, matWidth, matHeight, matX, matY, tintColor, onSelect, onMove}:{
   logo:LogoItem;
+  shape:MatShape;
   layout:ReturnType<typeof logoLayout>;
   matWidth:number; matHeight:number; matX:number; matY:number;
   tintColor:string; onSelect:()=>void; onMove:(x:number,y:number)=>void;
@@ -73,10 +74,11 @@ function LogoImage({logo, layout, matWidth, matHeight, matX, matY, tintColor, on
     x={matX+layout.x*matWidth} y={matY+layout.y*matHeight}
     offsetX={w/2} offsetY={h/2} width={w} height={h} rotation={logo.rotation}
     draggable onClick={onSelect} onTap={onSelect}
-    dragBoundFunc={pos=>({
-      x:clamp(pos.x,matX+layout.minX*matWidth,matX+layout.maxX*matWidth),
-      y:clamp(pos.y,matY+layout.minY*matHeight,matY+layout.maxY*matHeight),
-    })}
+    dragBoundFunc={pos=>{
+      const d=MAT_DIMENSIONS[shape];
+      const next=logoLayout({...logo,x:(pos.x-matX)/matWidth,y:(pos.y-matY)/matHeight},shape,d.width,d.height);
+      return {x:matX+next.x*matWidth,y:matY+next.y*matHeight};
+    }}
     onDragEnd={e=>onMove((e.target.x()-matX)/matWidth,(e.target.y()-matY)/matHeight)}/>;
 }
 
@@ -262,13 +264,13 @@ export default function MatCustomizer() {
     : "#241b19";
   const matY = Math.round(stageHeight * 0.06);
   const engravingGeometry = (item: EngravingItem) => {
-    // Use physical proportions and a conservative printable rectangle inside
-    // the curved ends. Rotation is included in the bounds.
+    // Keep sizing conservative, but permit placement into the actual curved
+    // outline whenever the rotated artwork fits within the 1.5 cm margin.
     const pxPerCm = matHeight / matDimensions.height;
-    const margin = Math.max(2, pxPerCm * 1.5);
-    const topInset = (shape === "clasico" ? 10 : matWidth / 2) + margin;
-    const bottomInset = (shape === "capsula" ? matWidth / 2 : 10) + margin;
-    const safeW = Math.max(1, matWidth - 2 * margin);
+    const margin = pxPerCm * 1.5;
+    const topInset = (shape === "clasico" ? 2.5 * pxPerCm : matWidth / 2) + margin;
+    const bottomInset = (shape === "capsula" ? matWidth / 2 : (shape === "bala" ? 2 : 2.5) * pxPerCm) + margin;
+    const safeW = Math.max(1, matWidth * (1 - 3 / matDimensions.width));
     const safeH = Math.max(1, matHeight - topInset - bottomInset);
     const angle = item.rotation * Math.PI / 180;
     const c = Math.abs(Math.cos(angle)), sn = Math.abs(Math.sin(angle));
@@ -306,14 +308,11 @@ export default function MatCustomizer() {
       fontSize *= .9;
       g = layout(fontSize);
     }
-    const minX = margin + g.boundW / 2;
-    const minY = topInset + g.boundH / 2;
-    const travelX = Math.max(0, safeW - g.boundW);
-    const travelY = Math.max(0, safeH - g.boundH);
-    const clamp = (v: number) => Math.max(0, Math.min(100, v));
-    const centerX = minX + travelX * clamp(item.x) / 100;
-    const centerY = minY + travelY * clamp(item.y) / 100;
-    return { ...g, centerX, centerY, minX, minY, travelX, travelY,
+    const constrain = (x:number,y:number) => printablePosition(shape,matDimensions.width,matDimensions.height,
+      g.boundW/matWidth*matDimensions.width,g.boundH/matHeight*matDimensions.height,x,y);
+    const position=constrain(item.x/100,item.y/100);
+    const centerX=position.x*matWidth,centerY=position.y*matHeight;
+    return { ...g, centerX, centerY, constrain,
       xCm: Number(((centerX - g.width / 2) / matWidth * matDimensions.width).toFixed(1)),
       yCm: Number(((centerY - g.height / 2) / matHeight * matDimensions.height).toFixed(1)),
       effectiveSizeCm: Number((fontSize / pxPerCm).toFixed(1)) };
@@ -483,9 +482,8 @@ export default function MatCustomizer() {
     const item=engravings.find(t=>t.id===id);
     if(!item)return;
     const g=engravingGeometry(item);
-    updateText(id,{position,
-      x:g.travelX?clamp((x*matWidth-g.minX)/g.travelX*100,0,100):50,
-      y:g.travelY?clamp((y*matHeight-g.minY)/g.travelY*100,0,100):50});
+    const next=g.constrain(x,y);
+    updateText(id,{position,x:next.x*100,y:next.y*100});
   };
 
   const downloadPNG = () => {
@@ -606,9 +604,8 @@ export default function MatCustomizer() {
   };
   const placeSelected=(position:"top"|"center"|"bottom")=>{
     if(!selectedId)return;
-    const y=position==="center" ? .5 : position==="top" ?(selectedLogoLayout?.minY??(selectedTextLayout?selectedTextLayout.minY/matHeight:0)):
-      (selectedLogoLayout?.maxY??(selectedTextLayout?(selectedTextLayout.minY+selectedTextLayout.travelY)/matHeight:1));
-    moveElement(selectedId,.5,y,position==="center"?"centro":position==="top"?"superior":"inferior");
+    const y=position==="center" ? (selectedElement?.y??.5) : position==="top" ? 0 : 1;
+    moveElement(selectedId,.5,y,position==="center"?"libre":position==="top"?"superior":"inferior");
   };
   const editor=<StudioDesignControls items={editItems} selectedId={selectedId||null}
     selectedKind={chosenLogo?"logo":chosenText?"text":null} onSelect={selectElement}
@@ -739,18 +736,14 @@ export default function MatCustomizer() {
                           fontFamily={engravingFonts[item.font]} fontSize={g.fontSize} lineHeight={1.35}
                           fill={engravingColor} align="center" verticalAlign="middle" wrap="none"
                           draggable onClick={()=>selectElement(item.id)} onTap={()=>selectElement(item.id)}
-                          dragBoundFunc={pos => ({
-                            x: Math.max(matX+g.minX, Math.min(matX+g.minX+g.travelX,pos.x)),
-                            y: Math.max(matY+g.minY, Math.min(matY+g.minY+g.travelY,pos.y)),
-                          })}
-                          onDragEnd={e => updateText(item.id,{
-                            position:"libre",
-                            x:g.travelX ? Math.max(0,Math.min(100,(e.target.x()-matX-g.minX)/g.travelX*100)) : 50,
-                            y:g.travelY ? Math.max(0,Math.min(100,(e.target.y()-matY-g.minY)/g.travelY*100)) : 50,
-                          })}
+                          dragBoundFunc={pos => {
+                            const next=g.constrain((pos.x-matX)/matWidth,(pos.y-matY)/matHeight);
+                            return {x:matX+next.x*matWidth,y:matY+next.y*matHeight};
+                          }}
+                          onDragEnd={e => moveElement(item.id,(e.target.x()-matX)/matWidth,(e.target.y()-matY)/matHeight)}
                         />;
                       })}
-                      {logos.map(logo=><LogoImage key={logo.id} logo={logo}
+                      {logos.map(logo=><LogoImage key={logo.id} logo={logo} shape={shape}
                         layout={logoLayout(logo,shape,matDimensions.width,matDimensions.height)}
                         matWidth={matWidth} matHeight={matHeight} matX={matX} matY={matY}
                         tintColor={engravingColor} onSelect={()=>selectElement(logo.id)} onMove={(x,y)=>moveElement(logo.id,x,y)}/>)}
