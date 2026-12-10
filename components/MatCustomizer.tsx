@@ -13,6 +13,13 @@ import {
 } from "react-konva";
 import useImage from "use-image";
 import jsPDF from "jspdf";
+import dynamic from "next/dynamic";
+import { Box, Pencil } from "lucide-react";
+
+const MatStudioView = dynamic(() => import("./mat-studio/MatStudioView"), {
+  ssr: false,
+  loading: () => <div className="grid h-[320px] place-items-center rounded-2xl bg-[#262321] text-sm text-white sm:h-[420px]">Preparando Mat Studio…</div>,
+});
 
 type MatShape = "capsula" | "clasico" | "bala";
 type MatFinish =
@@ -125,13 +132,17 @@ const textureFinishes: MatFinish[] = Array.from({ length: 15 }, (_, index) => ({
 
 function getMatRadius(shape: MatShape, width: number) {
   if (shape === "capsula") return width / 2;
-  if (shape === "clasico") return 10;
-  return [width / 2, width / 2, 8, 8];
+  if (shape === "clasico") return width * 2.5 / MAT_DIMENSIONS.clasico.width;
+  const bottom = width * 2 / MAT_DIMENSIONS.bala.width;
+  return [width / 2, width / 2, bottom, bottom];
 }
 
 function LogoImage({
   logo,
   matWidth,
+  matHeight,
+  matX,
+  matY,
   tintColor,
   selected,
   onSelect,
@@ -139,6 +150,9 @@ function LogoImage({
 }: {
   logo: LogoItem;
   matWidth: number;
+  matHeight: number;
+  matX: number;
+  matY: number;
   tintColor: string | null;
   selected: boolean;
   onSelect: () => void;
@@ -179,9 +193,10 @@ function LogoImage({
     <>
       <KonvaImage
         ref={shapeRef}
+        name="mat-engraving"
         image={tintedImage}
-        x={logo.x + logoWidth / 2}
-        y={logo.y + logoHeight / 2}
+        x={matX + logo.x * matWidth + logoWidth / 2}
+        y={matY + logo.y * matHeight + logoHeight / 2}
         offsetX={logoWidth / 2}
         offsetY={logoHeight / 2}
         width={logoWidth}
@@ -193,8 +208,8 @@ function LogoImage({
         onDragEnd={(e) => {
           onChange({
             ...logo,
-            x: e.target.x() - logoWidth / 2,
-            y: e.target.y() - logoHeight / 2,
+            x: (e.target.x() - logoWidth / 2 - matX) / matWidth,
+            y: (e.target.y() - logoHeight / 2 - matY) / matHeight,
           });
         }}
         onTransformEnd={() => {
@@ -211,8 +226,8 @@ function LogoImage({
 
           onChange({
             ...logo,
-            x: node.x() - boundedWidth / 2,
-            y: node.y() - boundedHeight / 2,
+            x: (node.x() - boundedWidth / 2 - matX) / matWidth,
+            y: (node.y() - boundedHeight / 2 - matY) / matHeight,
             rotation: snapRotation(node.rotation()),
             widthPercent: Math.min(100, Math.max(5, newPercent)),
           });
@@ -251,47 +266,18 @@ function MatTexture({
   const [image] = useImage(src);
 
   const drawClip = (ctx: any) => {
-    const radius = matWidth / 2;
-
+    const radius = getMatRadius(shape, matWidth);
+    const [tl,tr,br,bl] = typeof radius === "number" ? [radius,radius,radius,radius] : radius;
     ctx.beginPath();
-
-    if (shape === "capsula") {
-      ctx.moveTo(radius, 0);
-      ctx.lineTo(matWidth - radius, 0);
-      ctx.quadraticCurveTo(matWidth, 0, matWidth, radius);
-      ctx.lineTo(matWidth, matHeight - radius);
-      ctx.quadraticCurveTo(matWidth, matHeight, matWidth - radius, matHeight);
-      ctx.lineTo(radius, matHeight);
-      ctx.quadraticCurveTo(0, matHeight, 0, matHeight - radius);
-      ctx.lineTo(0, radius);
-      ctx.quadraticCurveTo(0, 0, radius, 0);
-    }
-
-    if (shape === "clasico") {
-      const r = 10;
-      ctx.moveTo(r, 0);
-      ctx.lineTo(matWidth - r, 0);
-      ctx.quadraticCurveTo(matWidth, 0, matWidth, r);
-      ctx.lineTo(matWidth, matHeight - r);
-      ctx.quadraticCurveTo(matWidth, matHeight, matWidth - r, matHeight);
-      ctx.lineTo(r, matHeight);
-      ctx.quadraticCurveTo(0, matHeight, 0, matHeight - r);
-      ctx.lineTo(0, r);
-      ctx.quadraticCurveTo(0, 0, r, 0);
-    }
-
-    if (shape === "bala") {
-      ctx.moveTo(radius, 0);
-      ctx.lineTo(matWidth - radius, 0);
-      ctx.quadraticCurveTo(matWidth, 0, matWidth, radius);
-      ctx.lineTo(matWidth, matHeight - 8);
-      ctx.quadraticCurveTo(matWidth, matHeight, matWidth - 8, matHeight);
-      ctx.lineTo(8, matHeight);
-      ctx.quadraticCurveTo(0, matHeight, 0, matHeight - 8);
-      ctx.lineTo(0, radius);
-      ctx.quadraticCurveTo(0, 0, radius, 0);
-    }
-
+    ctx.moveTo(tl,0);
+    ctx.lineTo(matWidth-tr,0);
+    ctx.arcTo(matWidth,0,matWidth,tr,tr);
+    ctx.lineTo(matWidth,matHeight-br);
+    ctx.arcTo(matWidth,matHeight,matWidth-br,matHeight,br);
+    ctx.lineTo(bl,matHeight);
+    ctx.arcTo(0,matHeight,0,matHeight-bl,bl);
+    ctx.lineTo(0,tl);
+    ctx.arcTo(0,0,tl,0,tl);
     ctx.closePath();
   };
 
@@ -300,7 +286,7 @@ function MatTexture({
       <Rect width={matWidth} height={matHeight} fill="#ffffff" />
 
       {image && (
-        <KonvaImage image={image} width={matWidth} height={matHeight} />
+        <KonvaImage name="mat-surface-image" image={image} width={matWidth} height={matHeight} />
       )}
     </Group>
   );
@@ -371,6 +357,8 @@ function removePlainWhiteBackground(source: string): Promise<string> {
 export default function MatCustomizer() {
   const stageRef = useRef<any>(null);
   const previewWrapRef = useRef<HTMLDivElement | null>(null);
+  const stepsRef = useRef<HTMLElement | null>(null);
+  const previousMobileStep = useRef("quantity");
 
   const [shape, setShape] = useState<MatShape>("bala");
   const [finish, setFinish] = useState<MatFinish>({
@@ -403,21 +391,51 @@ export default function MatCustomizer() {
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [promotionMode, setPromotionMode] = useState<"single10" | "msi15" | "volume20">("single10");
 
+  const [viewMode, setViewMode] = useState<"studio" | "editor">("studio");
+  const [desktop, setDesktop] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setDesktop(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
   const [previewWidth, setPreviewWidth] = useState(420);
+  const showEditor = () => {
+    setViewMode("editor");
+    if (window.matchMedia("(max-width: 1023px)").matches && mobileStep !== "design") {
+      setMobileStep("design");
+    }
+  };
+  useEffect(() => {
+    if (mobileStep === "design") setViewMode("editor");
+    if (mobileStep === "shape" || mobileStep === "color" || mobileStep === "preview") setViewMode("studio");
+    if (previousMobileStep.current === mobileStep) return;
+    previousMobileStep.current = mobileStep;
+    if (window.matchMedia("(max-width: 1023px)").matches) {
+      const frame = requestAnimationFrame(() => {
+        const destination = mobileStep === "checkout" ? document.getElementById("mat-checkout") : stepsRef.current;
+        destination?.scrollIntoView({ block: "start", behavior: "instant" });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [mobileStep]);
 
   useEffect(() => {
     const updatePreviewWidth = () => {
       if (!previewWrapRef.current) return;
 
       const availableWidth = previewWrapRef.current.clientWidth;
-      setPreviewWidth(Math.min(window.innerWidth < 640 ? 300 : 420, Math.max(160, availableWidth)));
+      if (availableWidth > 0) setPreviewWidth(Math.min(window.innerWidth < 640 ? 300 : 420, Math.max(160, availableWidth)));
     };
 
     updatePreviewWidth();
 
+    const observer = new ResizeObserver(updatePreviewWidth);
+    if (previewWrapRef.current) observer.observe(previewWrapRef.current);
     window.addEventListener("resize", updatePreviewWidth);
-
     return () => {
+      observer.disconnect();
       window.removeEventListener("resize", updatePreviewWidth);
     };
   }, [mobileStep]);
@@ -629,8 +647,8 @@ export default function MatCustomizer() {
         const newLogo: LogoItem = {
           id: crypto.randomUUID(),
           src,
-          x: matX + matWidth * 0.375,
-          y: matY + matHeight * 0.4,
+          x: 0.375,
+          y: 0.4,
           widthPercent: 25,
           rotation: 0,
         };
@@ -749,8 +767,8 @@ export default function MatCustomizer() {
   return (
     <section aria-label="Personalizador de tapetes" className="bg-white px-3 pb-12 pt-5 sm:px-6 sm:pb-16 sm:pt-8">
       <div className="mx-auto max-w-7xl">
-        <div className="grid gap-3 sm:gap-8 lg:grid-cols-[minmax(0,1fr)_520px]">
-          <nav aria-label="Pasos del personalizador" className="order-1 rounded-2xl bg-brand-sand p-3 lg:hidden">
+        <div className="grid gap-3 sm:gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(480px,1.1fr)]">
+          <nav ref={stepsRef} aria-label="Pasos del personalizador" className="order-1 scroll-mt-[155px] rounded-2xl bg-brand-sand p-3 lg:hidden">
             <div className="mb-3 flex items-center justify-between gap-2">
               <p className="text-xs font-semibold text-brand-ink">Paso {["quantity","shape","color","design","preview","checkout"].indexOf(mobileStep) + 1} de 6</p>
               <p className="text-xs font-semibold text-brand-ink">Tu tapete, a tu manera</p>
@@ -764,7 +782,7 @@ export default function MatCustomizer() {
               {{quantity:"¿Cuántos tapetes necesitas?",shape:"Elige la forma",color:"Elige el color",design:"Hazlo tuyo: nombre o logo",preview:"Así quedó tu tapete",checkout:"Revisa y paga"}[mobileStep]}
             </p>
             {mobileStep === "preview" && <button type="button" onClick={downloadPNG} className="mt-3 min-h-11 w-full rounded-xl border border-brand-wine bg-white px-3 text-sm font-semibold text-brand-wine">Descargar mi diseño PNG</button>}
-            {mobileStep === "preview" && <button type="button" onClick={() => { setMobileStep("checkout"); document.getElementById("mat-checkout")?.scrollIntoView({behavior:"smooth",block:"start"}); }}
+            {mobileStep === "preview" && <button type="button" onClick={() => setMobileStep("checkout")}
               className="mm-button mt-3 w-full py-3 text-sm font-semibold">Ir a cantidad y pago ↓</button>}
             {mobileStep !== "quantity" && <button type="button" onClick={() => {
               const previous: Record<string, "quantity" | "shape" | "color" | "design" | "preview"> = {shape:"quantity",color:"shape",design:"color",preview:"design",checkout:"preview"};
@@ -1084,7 +1102,7 @@ export default function MatCustomizer() {
                 <button type="button" onClick={() => setMobileStep("preview")} className="mm-button mt-5 w-full py-3 lg:hidden">Ver mi tapete →</button>
               </div>
             </div>
-            <div id="mat-checkout" className="order-4 mb-4 scroll-mt-24 rounded-2xl border border-brand-line bg-white p-4 sm:mb-8 sm:rounded-3xl sm:p-5">
+            <div id="mat-checkout" className={`order-4 mb-4 scroll-mt-[155px] rounded-2xl border border-brand-line bg-white p-4 sm:mb-8 sm:rounded-3xl sm:p-5 ${mobileStep === "checkout" ? "" : "hidden lg:block"}`}>
               <h2 className="mb-3 text-base font-semibold text-gray-900 sm:mb-4 sm:text-lg">
                 Comprar tu tapete
               </h2>
@@ -1210,12 +1228,12 @@ export default function MatCustomizer() {
             </div>
           </div>
 
-          <div className={`order-2 w-full min-w-0 self-start bg-white py-1 lg:order-2 lg:sticky lg:top-28 lg:bg-transparent lg:py-0 ${["design","preview","checkout"].includes(mobileStep) ? "" : "hidden lg:block"}`}>
+          <div className={`order-2 w-full min-w-0 self-start bg-white py-1 [&:has([aria-modal=true])]:z-[120] lg:order-2 lg:sticky lg:top-28 lg:bg-transparent lg:py-0 ${["shape","color","design","preview"].includes(mobileStep) ? "" : "hidden lg:block"}`}>
             <div className="w-full rounded-2xl border border-brand-line bg-white p-2 shadow-editorial sm:rounded-[2rem] sm:p-4">
               <div className="mb-1 flex items-center justify-between gap-3 sm:mb-4">
                 <div>
                   <h2 className="text-sm font-bold text-gray-900 sm:text-lg">
-                    Vista previa
+                    Tu Mat · Estudio digital
                   </h2>
                   <p className="text-xs text-gray-500 sm:text-sm">
                     {`Medidas: ${matDimensions.height} × ${matDimensions.width} cm · ${MAT_THICKNESS_MM} mm`}
@@ -1227,10 +1245,16 @@ export default function MatCustomizer() {
                 </div>
               </div>
 
-              <div
-                ref={previewWrapRef}
-                className="flex w-full justify-center overflow-hidden rounded-xl bg-brand-sand sm:rounded-[1.5rem]"
-              >
+              <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-brand-sand p-1" role="group" aria-label="Modo de visualización">
+                <button type="button" aria-pressed={viewMode === "studio"} onClick={() => setViewMode("studio")} className={`flex min-h-10 items-center justify-center gap-2 rounded-lg text-xs font-semibold transition sm:text-sm ${viewMode === "studio" ? "bg-brand-wine text-white shadow-sm" : "text-brand-ink"}`}><Box size={17}/> Vista 3D</button>
+                <button type="button" aria-pressed={viewMode === "editor"} onClick={showEditor} className={`flex min-h-10 items-center justify-center gap-2 rounded-lg text-xs font-semibold transition sm:text-sm ${viewMode === "editor" ? "bg-brand-wine text-white shadow-sm" : "text-brand-ink"}`}><Pencil size={16}/> Editar 2D</button>
+              </div>
+              <div className="relative w-full" ref={previewWrapRef}>
+                {viewMode === "studio" && (desktop || ["shape","color","design","preview"].includes(mobileStep)) && <MatStudioView shape={shape} finish={finish} stageRef={stageRef} rect={{x:matX,y:matY,width:matWidth,height:matHeight}} onEdit={showEditor} onFallback={showEditor}/>}
+                <div
+                  aria-hidden={viewMode !== "editor"}
+                  className={`flex w-full justify-center overflow-hidden rounded-xl bg-brand-sand sm:rounded-[1.5rem] ${viewMode === "studio" ? "pointer-events-none invisible absolute inset-x-0 top-0" : ""}`}
+                >
                 <div
                   style={{
                     width: stageWidth,
@@ -1279,7 +1303,7 @@ export default function MatCustomizer() {
 
                       {engravings.filter(t => t.text.trim()).map(item => {
                         const g = engravingGeometry(item);
-                        return <KonvaText key={item.id} text={g.displayText} rotation={item.rotation}
+                        return <KonvaText key={item.id} name="mat-engraving" text={g.displayText} rotation={item.rotation}
                           x={matX+g.centerX} y={matY+g.centerY} width={g.width} height={g.height}
                           offsetX={g.width/2} offsetY={g.height/2}
                           fontFamily={engravingFonts[item.font]} fontSize={g.fontSize} lineHeight={1.35}
@@ -1301,6 +1325,9 @@ export default function MatCustomizer() {
                           key={logo.id}
                           logo={logo}
                           matWidth={matWidth}
+                          matHeight={matHeight}
+                          matX={matX}
+                          matY={matY}
                           tintColor={finish.type === "solid" ? engravingColor : null}
                           selected={logo.id === selectedLogoId}
                           onSelect={() => setSelectedLogoId(logo.id)}
@@ -1310,9 +1337,11 @@ export default function MatCustomizer() {
                     </Layer>
                   </Stage>
                 </div>
+                </div>
               </div>
 
-              {selectedLogo && (
+              {viewMode === "editor" && <p className="mt-2 text-xs text-gray-500">Arrastra los textos o logos para ubicarlos con precisión. Cambia a Vista 3D para inspeccionar el acabado.</p>}
+              {selectedLogo && viewMode === "editor" && (
                 <div className="mt-2 rounded-xl border border-brand-line bg-white p-3 sm:mt-3" aria-label="Ajustar logo seleccionado">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-semibold text-brand-ink">Ajusta tu logo</span>
