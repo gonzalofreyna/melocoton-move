@@ -91,3 +91,27 @@ replaced with the approved high-resolution patterns.
 - Desktop immersive editing uses a side panel; mobile uses a compact drawer.
   Finish, quantity, shape, prices, checkout, and artwork exports retain the
   existing customizer flow.
+
+## Atelier v4 — one continuous configurator
+
+- The studio opens on the existing 3D model with a five-tab inspector:
+  Forma, Acabado, Grabado, Vista and Pedido. The same WebGL canvas stays mounted
+  when switching tabs, including the order panel. There are no external
+  mobile wizard steps or duplicated desktop selectors.
+- Shape cards show real catalog dimensions; color swatches and all 15 existing
+  decorative pattern thumbnails apply directly to the model. The shape catalog,
+  dimensions, color palette and pricing constants use the shared mat-config
+  module. Switching a finish or shape preserves the current engraving state.
+- The user-approved Blender assets, physical PU/rubber normal maps, dark laser
+  engraving, material settings and roll animation are unchanged. Existing
+  decorative WebP files remain the source of truth (roughly 138–154 × 402–414
+  pixels); these are appropriate for the current preview, not print-master files.
+- The order tab uses the existing quantity, promotion, payment and WhatsApp
+  handlers. The current total is visible in every tab. PNG and PDF exports are
+  available in Vista and Pedido. The compact inspector scrolls independently
+  in immersive/mobile and desktop layouts; the WebGL fallback still supports
+  all configuration and order actions.
+- The decorative bitmap loads from the selected finish URL; the print and
+  roughness CanvasTextures maintain a fixed GPU allocation when changing
+  shapes. This prevents stale colors/patterns after switching between the
+  capsule and other models. The 2D export remounts its pattern image by URL.

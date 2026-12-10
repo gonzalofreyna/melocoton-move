@@ -13,7 +13,8 @@ import {
 import useImage from "use-image";
 import jsPDF from "jspdf";
 import dynamic from "next/dynamic";
-import { Pencil } from "lucide-react";
+import { StudioShapePicker, StudioFinishPicker } from "./mat-studio/StudioOptions";
+import { MAT_DIMENSIONS, MAT_THICKNESS_MM, MAT_PRICE, type MatShape, type MatFinish } from "../lib/mat-config";
 import { logoLayout, clamp, type LogoItem, type StudioElement } from "./mat-studio/design-layout";
 import StudioDesignControls from "./mat-studio/StudioDesignControls";
 
@@ -22,10 +23,6 @@ const MatStudioView = dynamic(() => import("./mat-studio/MatStudioView"), {
   loading: () => <div className="grid h-[320px] place-items-center rounded-2xl bg-[#262321] text-sm text-white sm:h-[420px]">Preparando Mat Studio…</div>,
 });
 
-type MatShape = "capsula" | "clasico" | "bala";
-type MatFinish =
-  | { type: "solid"; value: string; label: string }
-  | { type: "texture"; value: string; label: string };
 type TextPosition = "superior" | "superior-izquierda" | "superior-derecha" | "centro" | "centro-izquierda" | "centro-derecha" | "inferior" | "inferior-izquierda" | "inferior-derecha" | "libre";
 const TEXT_PRESETS: { value: TextPosition; label: string; x: number; y: number }[] = [
   { value: "superior-izquierda", label: "Arriba izq.", x: 5, y: 18 },
@@ -41,88 +38,7 @@ const TEXT_PRESETS: { value: TextPosition; label: string; x: number; y: number }
 type EngravingItem = { id: string; text: string; font: "elegante" | "moderna" | "manuscrita"; position: TextPosition; sizeCm: number; rotation: number; x: number; y: number };
 
 
-const MAT_DIMENSIONS: Record<MatShape, { height: number; width: number }> = {
-  clasico: { height: 182, width: 69 },
-  bala: { height: 182, width: 69 },
-  capsula: { height: 181, width: 68 },
-};
-const MAT_THICKNESS_MM = 5;
-const MAT_PRICE = 1399;
 const WHATSAPP_PHONE = "523310125501";
-
-const matShapes: { id: MatShape; label: string }[] = [
-  { id: "capsula", label: "Cápsula" },
-  { id: "clasico", label: "Clásico" },
-  { id: "bala", label: "Bala" },
-];
-
-const solidColors = [
-  "#3D3A3B",
-  "#7A7A78",
-  "#F7F7F7",
-  "#FFD71E",
-  "#F2DADD",
-  "#DE765F",
-  "#D46D78",
-  "#B8AAA0",
-  "#D5CEBC",
-  "#285D48",
-  "#24548F",
-  "#ADB58B",
-  "#9ABAB4",
-  "#B08BBB",
-  "#73A0BA",
-  "#4C4D53",
-  "#E62623",
-  "#2F9A91",
-  "#B3AFE6",
-  "#A89EAD",
-  "#66676D",
-  "#8B604E",
-  "#741D32", // Vino marrón / guinda
-  "#60456A",
-  "#FFF0C3",
-  "#AED0DB",
-  "#F6D1A5",
-  "#C97643",
-  "#F3B5BE",
-];
-const solidColorNames: Record<string, string> = {
-  "#3D3A3B": "Negro carbón",
-  "#7A7A78": "Gris piedra",
-  "#F7F7F7": "Blanco nieve",
-  "#FFD71E": "Amarillo sol",
-  "#F2DADD": "Rosa empolvado",
-  "#DE765F": "Terracota",
-  "#D46D78": "Rosa antiguo",
-  "#B8AAA0": "Arena cálida",
-  "#D5CEBC": "Marfil",
-  "#285D48": "Verde bosque",
-  "#24548F": "Azul profundo",
-  "#ADB58B": "Verde salvia",
-  "#9ABAB4": "Verde agua",
-  "#B08BBB": "Lavanda",
-  "#73A0BA": "Azul cielo",
-  "#4C4D53": "Grafito",
-  "#E62623": "Rojo intenso",
-  "#2F9A91": "Turquesa",
-  "#B3AFE6": "Lila pastel",
-  "#A89EAD": "Malva grisáceo",
-  "#66676D": "Gris humo",
-  "#8B604E": "Café cacao",
-  "#741D32": "Vino",
-  "#60456A": "Ciruela",
-  "#FFF0C3": "Vainilla",
-  "#AED0DB": "Azul bruma",
-  "#F6D1A5": "Durazno",
-  "#C97643": "Canela",
-  "#F3B5BE": "Rosa suave",
-};
-const textureFinishes: MatFinish[] = Array.from({ length: 15 }, (_, index) => ({
-  type: "texture",
-  value: `/images/mat_textures/${index + 1}.webp`,
-  label: `Textura ${index + 1}`,
-}));
 
 function getMatRadius(shape: MatShape, width: number) {
   if (shape === "capsula") return width / 2;
@@ -277,8 +193,6 @@ function removePlainWhiteBackground(source: string): Promise<string> {
 export default function MatCustomizer() {
   const stageRef = useRef<any>(null);
   const previewWrapRef = useRef<HTMLDivElement | null>(null);
-  const stepsRef = useRef<HTMLElement | null>(null);
-  const previousMobileStep = useRef("quantity");
 
   const [shape, setShape] = useState<MatShape>("bala");
   const [finish, setFinish] = useState<MatFinish>({
@@ -304,42 +218,14 @@ export default function MatCustomizer() {
   const [selectedLogoId, setSelectedLogoId] = useState<string | null>(null);
   const [uploadMessage, setUploadMessage] = useState<string | null>(null);
   const [quantity, setQuantity] = useState(1);
-  const [finishPickerOpen, setFinishPickerOpen] = useState(false);
-  const [finishCategory, setFinishCategory] = useState<"solid" | "texture">("solid");
-  const [mobileStep, setMobileStep] = useState<"quantity" | "shape" | "color" | "design" | "preview" | "checkout">("quantity");
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [promotionMode, setPromotionMode] = useState<"single10" | "msi15" | "volume20">("single10");
 
   const [viewMode, setViewMode] = useState<"studio" | "fallback">("studio");
   const [designOpen,setDesignOpen]=useState(false);
-  const [desktop, setDesktop] = useState(false);
-  useEffect(() => {
-    const media = window.matchMedia("(min-width: 1024px)");
-    const sync = () => setDesktop(media.matches);
-    sync();
-    media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
   const [previewWidth, setPreviewWidth] = useState(420);
-  const showDesigner = () => {
-    setDesignOpen(true);
-    if (window.matchMedia("(max-width: 1023px)").matches && mobileStep !== "design") setMobileStep("design");
-  };
-  const showFallback = () => {setViewMode("fallback");setDesignOpen(true);};
-  useEffect(() => {
-    if (mobileStep === "design") setDesignOpen(true);
-    if (mobileStep === "shape" || mobileStep === "color" || mobileStep === "preview" || mobileStep === "checkout") setDesignOpen(false);
-    if (previousMobileStep.current === mobileStep) return;
-    previousMobileStep.current = mobileStep;
-    if (window.matchMedia("(max-width: 1023px)").matches) {
-      const frame = requestAnimationFrame(() => {
-        const destination = mobileStep === "checkout" ? document.getElementById("mat-checkout") : stepsRef.current;
-        destination?.scrollIntoView({ block: "start", behavior: "instant" });
-      });
-      return () => cancelAnimationFrame(frame);
-    }
-  }, [mobileStep]);
+  const showFallback = () => {setViewMode("fallback");setDesignOpen(false);};
 
   useEffect(() => {
     const updatePreviewWidth = () => {
@@ -358,7 +244,7 @@ export default function MatCustomizer() {
       observer.disconnect();
       window.removeEventListener("resize", updatePreviewWidth);
     };
-  }, [mobileStep]);
+  }, []);
 
   const matDimensions = MAT_DIMENSIONS[shape];
   const stageWidth = previewWidth;
@@ -743,179 +629,14 @@ export default function MatCustomizer() {
     position={{x:selectedElement?.x??.5,y:selectedElement?.y??.5}} onPosition={(x,y)=>selectedId&&moveElement(selectedId,x,y)}
     hasSelected={!!(chosenLogo||chosenText?.text.trim())}/>;
 
-  return (
-    <section aria-label="Personalizador de tapetes" className="bg-white px-3 pb-12 pt-5 sm:px-6 sm:pb-16 sm:pt-8">
-      <div className="mx-auto max-w-7xl">
-        <div className="grid gap-3 sm:gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(480px,1.1fr)]">
-          <nav ref={stepsRef} aria-label="Pasos del personalizador" className="order-1 scroll-mt-[155px] rounded-2xl bg-brand-sand p-3 lg:hidden">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-brand-ink">Paso {["quantity","shape","color","design","preview","checkout"].indexOf(mobileStep) + 1} de 6</p>
-              <p className="text-xs font-semibold text-brand-ink">Tu tapete, a tu manera</p>
-            </div>
-            <div className="grid grid-cols-6 gap-1" aria-hidden="true">
-              {(["quantity","shape","color","design","preview","checkout"] as const).map((step,index) => (
-                <span key={step} className={`h-1.5 rounded-full ${["quantity","shape","color","design","preview","checkout"].indexOf(mobileStep) >= index ? "bg-brand-wine" : "bg-gray-300"}`} />
-              ))}
-            </div>
-            <p className="mt-3 text-sm font-semibold text-brand-ink">
-              {{quantity:"¿Cuántos tapetes necesitas?",shape:"Elige la forma",color:"Elige el color",design:"Hazlo tuyo: nombre o logo",preview:"Así quedó tu tapete",checkout:"Revisa y paga"}[mobileStep]}
-            </p>
-            {mobileStep === "preview" && <button type="button" onClick={downloadPNG} className="mt-3 min-h-11 w-full rounded-xl border border-brand-wine bg-white px-3 text-sm font-semibold text-brand-wine">Descargar mi diseño PNG</button>}
-            {mobileStep === "preview" && <button type="button" onClick={() => setMobileStep("checkout")}
-              className="mm-button mt-3 w-full py-3 text-sm font-semibold">Ir a cantidad y pago ↓</button>}
-            {mobileStep !== "quantity" && <button type="button" onClick={() => {
-              const previous: Record<string, "quantity" | "shape" | "color" | "design" | "preview"> = {shape:"quantity",color:"shape",design:"color",preview:"design",checkout:"preview"};
-              setMobileStep(previous[mobileStep]);
-            }} className="mt-2 min-h-10 text-sm font-semibold text-brand-wine">← Atrás</button>}
-          </nav>
-          <div className={`order-2 rounded-2xl border border-brand-line bg-white p-5 shadow-editorial lg:hidden ${mobileStep === "quantity" ? "" : "hidden"}`}>
-            <h2 className="text-lg font-semibold text-brand-ink">Primero, ¿cuántos tapetes te gustaría personalizar?</h2>
-            <p className="mt-2 text-sm text-gray-600">Elige la cantidad de tapetes que deseas personalizar.</p>
-            <div className="mt-5 flex items-center justify-center gap-4">
-              <button type="button" onClick={() => updateMatQuantity(safeQuantity - 1)}
-                disabled={safeQuantity <= 1} aria-label="Quitar un tapete"
-                className="h-12 w-12 rounded-xl border border-gray-300 text-2xl disabled:opacity-40">−</button>
-              <input type="number" min={1} max={99} value={safeQuantity}
-                onChange={e => updateMatQuantity(Number(e.target.value))}
-                aria-label="Cantidad de tapetes"
-                className="h-12 w-20 rounded-xl border border-gray-300 text-center text-xl font-bold" />
-              <button type="button" onClick={() => updateMatQuantity(safeQuantity + 1)}
-                disabled={safeQuantity >= 99} aria-label="Agregar un tapete"
-                className="h-12 w-12 rounded-xl border border-gray-300 text-2xl disabled:opacity-40">+</button>
-            </div>
-            <button type="button" onClick={() => setMobileStep("shape")}
-              className="mm-button mt-5 w-full py-3">Comenzar a personalizar →</button>
-          </div>
-          <div className="contents lg:order-1 lg:block lg:rounded-[2rem] lg:border lg:border-brand-line lg:bg-white lg:p-8 lg:shadow-editorial">
-            <div className="contents lg:block lg:rounded-[2rem] lg:border-0 lg:p-0 lg:shadow-none">
-              <div className={`order-3 rounded-2xl border border-brand-line bg-white p-4 shadow-editorial sm:rounded-[2rem] sm:p-5 md:p-8 lg:border-0 lg:p-0 lg:shadow-none lg:mb-6 ${mobileStep === "shape" ? "" : "hidden lg:block"}`}>
-                <h2 className="mb-4 text-lg font-semibold text-gray-900">
-                  Elige la forma
-                </h2>
-
-                <div className="grid grid-cols-3 gap-2 sm:gap-3">
-                  {matShapes.map((item) => (
-                    <button
-                      key={item.id}
-                      onClick={() => setShape(item.id)}
-                      className={`min-w-0 rounded-xl border p-2 transition sm:rounded-2xl sm:p-4 ${
-                        shape === item.id
-                          ? "border-gray-900 bg-gray-900 text-white"
-                          : "border-gray-200 bg-white text-gray-800 hover:border-gray-400"
-                      }`}
-                      type="button"
-                    >
-                      <div
-                        className="mx-auto mb-2 h-12 w-8 bg-current sm:mb-3 sm:h-24 sm:w-14"
-                        style={{
-                          borderRadius:
-                            item.id === "capsula"
-                              ? "999px"
-                              : item.id === "bala"
-                                ? "999px 999px 8px 8px"
-                                : "8px",
-                        }}
-                      />
-                      <span className="text-[11px] font-bold uppercase sm:text-sm">
-                        {item.label}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                <button type="button" onClick={() => {setMobileStep("color");setFinishPickerOpen(true);}} className="mm-button mt-5 w-full py-3 lg:hidden">Elegir color →</button>
-              </div>
-
-              <div className={`order-3 rounded-2xl border border-brand-line bg-white p-4 shadow-editorial sm:rounded-[2rem] sm:p-5 md:p-8 lg:border-0 lg:p-0 lg:shadow-none lg:mb-5 ${mobileStep === "color" ? "" : "hidden lg:block"}`}>
-                <h2 className="mb-2 text-base font-semibold text-gray-900 sm:mb-4 sm:text-lg">
-                  Elige color o textura
-                </h2>
-                <button
-                  type="button"
-                  aria-expanded={finishPickerOpen}
-                  aria-controls="mat-finish-options"
-                  onClick={() => setFinishPickerOpen((open) => !open)}
-                  className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-brand-line bg-brand-sand px-3 py-2 text-left"
-                >
-                  {finish.type === "solid" ? (
-                    <span className="h-7 w-7 shrink-0 rounded-full border border-gray-300" style={{ backgroundColor: finish.value }} />
-                  ) : (
-                    <img src={finish.value} alt="" className="h-7 w-7 shrink-0 rounded-lg object-cover" />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[11px] text-gray-500">Acabado seleccionado</span>
-                    <span className="block truncate text-sm font-semibold text-gray-900">{finish.label}</span>
-                  </span>
-                  <span aria-hidden="true" className="text-sm font-semibold text-gray-700">{finishPickerOpen ? "Cerrar −" : "Cambiar +"}</span>
-                </button>
-                {finishPickerOpen && (
-                  <div id="mat-finish-options" className="mt-2 rounded-xl border border-gray-200 p-2.5 sm:p-3">
-                    <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-brand-sand p-1 lg:hidden" role="group" aria-label="Tipo de acabado">
-                      <button type="button" aria-pressed={finishCategory === "solid"} onClick={() => setFinishCategory("solid")} className={`min-h-10 rounded-lg px-2 text-xs font-semibold transition ${finishCategory === "solid" ? "bg-white text-brand-ink shadow-sm" : "text-gray-600"}`}>Colores sólidos</button>
-                      <button type="button" aria-pressed={finishCategory === "texture"} onClick={() => setFinishCategory("texture")} className={`min-h-10 rounded-lg px-2 text-xs font-semibold transition ${finishCategory === "texture" ? "bg-white text-brand-ink shadow-sm" : "text-gray-600"}`}>Texturas premium</button>
-                    </div>
-                    <div className={finishCategory === "solid" ? "" : "hidden lg:block"}>
-                    <h3 className="mb-2 hidden text-xs font-bold uppercase tracking-wide text-gray-500 lg:block">Colores sólidos</h3>
-                    <div className="grid grid-cols-8 gap-1 sm:grid-cols-10 sm:gap-2">
-                      {solidColors.map((item) => (
-                        <button
-                          key={item}
-                          onClick={() => {
-                            setFinish({ type: "solid", value: item, label: solidColorNames[item] ?? item });
-                          }}
-                          className={`mx-auto h-8 w-8 rounded-full border transition sm:h-10 sm:w-10 ${
-                            finish.type === "solid" && finish.value === item
-                              ? "border-gray-900 ring-2 ring-gray-900"
-                              : "border-gray-200"
-                          }`}
-                          style={{ backgroundColor: item }}
-                          type="button"
-                          aria-label={`Elegir color ${solidColorNames[item] ?? item}`}
-                          aria-pressed={finish.type === "solid" && finish.value === item}
-                        />
-                      ))}
-                    </div>
-                    </div>
-                    <div className={finishCategory === "texture" ? "" : "hidden lg:block"}>
-                    <h3 className="mb-2 mt-2 hidden text-xs font-bold uppercase tracking-wide text-gray-500 lg:block lg:mt-5">Texturas premium</h3>
-                    <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-8 sm:gap-2">
-                      {textureFinishes.map((item) => (
-                        <button
-                          key={item.value}
-                          onClick={() => {
-                            setFinish(item);
-                          }}
-                          className={`h-11 overflow-hidden rounded-lg border transition sm:h-14 sm:rounded-xl ${
-                            finish.type === "texture" && finish.value === item.value
-                              ? "border-gray-900 ring-2 ring-gray-900"
-                              : "border-gray-200"
-                          }`}
-                          type="button"
-                          aria-label={`Elegir ${item.label}`}
-                          aria-pressed={finish.type === "texture" && finish.value === item.value}
-                        >
-                          <img src={item.value} alt={item.label} className="h-full w-full object-cover" />
-                        </button>
-                      ))}
-                    </div>
-                    </div>
-                  </div>
-                )}
-                <p aria-live="polite" className="mt-2 text-xs text-gray-600">
-                  {finish.type === "solid" ? "Color aplicado a la vista previa." : "Textura aplicada a la vista previa."}
-                </p>
-                <button type="button" onClick={() => setMobileStep("design")} className="mm-button mt-5 w-full py-3 lg:hidden">Hazlo tuyo →</button>
-              </div>
-
-              <div className={`order-3 rounded-2xl border border-brand-line bg-white p-4 shadow-editorial sm:p-5 lg:mb-4 lg:p-4 ${mobileStep==="design"?"":"hidden lg:block"}`}>
-                <div className="hidden lg:block">
-                  <h2 className="text-base font-semibold text-gray-900">Tu grabado personal</h2>
-                  <p className="mt-1 text-sm text-gray-600">Añade tu logo o texto y colócalo directamente sobre el tapete 3D.</p>
-                  <button type="button" onClick={showDesigner} className="mm-button-outline mt-3 flex min-h-11 w-full items-center justify-center gap-2 text-sm font-semibold"><Pencil size={16}/> Personalizar grabado</button>
-                </div>
-                <button type="button" onClick={()=>setMobileStep("preview")} className="mm-button w-full py-3 lg:hidden">Ver mi tapete →</button>
-              </div>
-            </div>
-            <div id="mat-checkout" className={`order-4 mb-4 scroll-mt-[155px] rounded-2xl border border-brand-line bg-white p-4 sm:mb-8 sm:rounded-3xl sm:p-5 ${mobileStep === "checkout" ? "" : "hidden lg:block"}`}>
+  const shapePicker=<StudioShapePicker shape={shape} onShape={setShape}/>;
+  const finishPicker=<StudioFinishPicker finish={finish} onFinish={setFinish}/>;
+  const downloads=<div className="grid grid-cols-2 gap-2">
+    <button type="button" onClick={downloadPNG} className="min-h-11 rounded-lg border border-white/20 bg-white/5 px-2 text-xs font-semibold hover:bg-white/10">Descargar imagen</button>
+    <button type="button" onClick={downloadPDF} className="min-h-11 rounded-lg border border-white/20 bg-white/5 px-2 text-xs font-semibold hover:bg-white/10">Descargar PDF</button>
+  </div>;
+  const orderPanel=(
+            <div id="mat-checkout" className="rounded-xl bg-white p-3 text-gray-900">
               <h2 className="mb-3 text-base font-semibold text-gray-900 sm:mb-4 sm:text-lg">
                 Comprar tu tapete
               </h2>
@@ -933,7 +654,7 @@ export default function MatCustomizer() {
                     type="button"
                     onClick={() => updateMatQuantity(safeQuantity - 1)}
                     className="h-12 w-11 text-xl font-bold text-gray-700 hover:bg-gray-100"
-                    aria-label="Disminuir cantidad"
+                    aria-label="Disminuir cantidad" disabled={safeQuantity <= 1}
                   >
                     −
                   </button>
@@ -943,6 +664,7 @@ export default function MatCustomizer() {
                     min={1}
                     max={99}
                     value={safeQuantity}
+                    aria-label="Cantidad de tapetes"
                     onChange={(e) => updateMatQuantity(Number(e.target.value))}
                     className="h-12 w-12 border-x border-gray-200 text-center font-semibold outline-none sm:w-16"
                   />
@@ -1039,29 +761,17 @@ export default function MatCustomizer() {
               )}
 
             </div>
-          </div>
+  );
 
-          <div className={`order-2 w-full min-w-0 self-start bg-white py-1 [&:has([aria-modal=true])]:z-[120] lg:order-2 lg:sticky lg:top-28 lg:bg-transparent lg:py-0 ${["shape","color","design","preview"].includes(mobileStep) ? "" : "hidden lg:block"}`}>
-            <div className="w-full rounded-2xl border border-brand-line bg-white p-2 shadow-editorial sm:rounded-[2rem] sm:p-4">
-              <div className="mb-1 flex items-center justify-between gap-3 sm:mb-4">
-                <div>
-                  <h2 className="text-sm font-bold text-gray-900 sm:text-lg">
-                    Tu Mat · Estudio digital
-                  </h2>
-                  <p className="text-xs text-gray-500 sm:text-sm">
-                    {`Medidas: ${matDimensions.height} × ${matDimensions.width} cm · ${MAT_THICKNESS_MM} mm`}
-                  </p>
-                </div>
-
-                <div className="rounded-full bg-gray-100 px-2 py-1 text-[10px] font-semibold uppercase text-gray-600 sm:px-3 sm:text-xs">
-                  {shape}
-                </div>
-              </div>
-
-              <div className="relative w-full" ref={previewWrapRef}>
-                {viewMode === "studio" && (desktop || ["shape","color","design","preview"].includes(mobileStep)) && <MatStudioView shape={shape} finish={finish} stageRef={stageRef} rect={{x:matX,y:matY,width:matWidth,height:matHeight}}
-                  editing={designOpen} editor={editor} elements={elements} selectedId={selectedId||null}
-                  onSelect={selectElement} onMove={moveElement} onEditingChange={setDesignOpen} onFallback={showFallback}/>}
+  return (
+    <section aria-label="Personalizador de tapetes" className="bg-white px-3 pb-12 pt-5 sm:px-6 sm:pb-16 sm:pt-8">
+      <div className="mx-auto max-w-7xl">
+        <div className="relative w-full min-w-0 [&:has([aria-modal=true])]:z-[120]" ref={previewWrapRef}>
+          {viewMode === "studio" && <MatStudioView shape={shape} finish={finish} stageRef={stageRef} rect={{x:matX,y:matY,width:matWidth,height:matHeight}}
+            editing={designOpen} editor={editor} elements={elements} selectedId={selectedId||null}
+            onSelect={selectElement} onMove={moveElement} onEditingChange={setDesignOpen} onFallback={showFallback}
+            shapePicker={shapePicker} finishPicker={finishPicker} orderPanel={orderPanel} downloads={downloads}
+            orderTotal={formatMoney(estimatedTotal)} quantity={safeQuantity}/>}
                 <div
                   aria-hidden={viewMode !== "fallback"}
                   className={`flex w-full justify-center overflow-hidden rounded-xl bg-brand-sand sm:rounded-[1.5rem] ${viewMode === "studio" ? "pointer-events-none invisible absolute inset-x-0 top-0" : ""}`}
@@ -1104,6 +814,7 @@ export default function MatCustomizer() {
                           />
                         ) : (
                           <MatTexture
+                            key={finish.value}
                             src={finish.value}
                             shape={shape}
                             matWidth={matWidth}
@@ -1139,34 +850,11 @@ export default function MatCustomizer() {
                   </Stage>
                 </div>
                 </div>
-              </div>
-
-              {viewMode==="fallback" && <>
-                <div className="my-2 rounded-xl bg-[#262321] p-3 text-white">
-                  <p className="mb-3 text-xs text-white/70">Vista de respaldo para dispositivos sin 3D. Puedes ajustar tu diseño aquí.</p>
-                  {editor}
-                </div>
-                <button type="button" onClick={()=>setViewMode("studio")} className="mm-button-outline min-h-11 w-full text-sm">Reintentar vista 3D</button>
-              </>}
-              <div className="mt-2 hidden grid-cols-2 gap-2 sm:mt-5 sm:gap-3 lg:grid">
-                <button
-                  onClick={downloadPNG}
-                  className="min-h-11 rounded-xl bg-gray-900 px-3 py-3 text-xs font-bold text-white transition hover:bg-gray-700 sm:rounded-full sm:px-5 sm:text-sm"
-                  type="button"
-                >
-                  Descargar imagen
-                </button>
-
-                <button
-                  onClick={downloadPDF}
-                  className="min-h-11 rounded-xl border border-gray-300 bg-white px-3 py-3 text-xs font-bold text-gray-900 transition hover:bg-gray-50 sm:rounded-full sm:px-5 sm:text-sm"
-                  type="button"
-                >
-                  Descargar PDF
-                </button>
-              </div>
-            </div>
-          </div>
+          {viewMode==="fallback" && <div className="space-y-4 rounded-xl bg-[#262321] p-4 text-white">
+            <p className="text-xs text-white/70">Vista de respaldo para dispositivos sin 3D.</p>
+            {shapePicker}{finishPicker}{editor}{downloads}{orderPanel}
+            <button type="button" onClick={()=>{setDesignOpen(false);setViewMode("studio");}} className="min-h-11 w-full rounded-lg border border-white/20 text-sm font-semibold">Reintentar vista 3D</button>
+          </div>}
         </div>
       </div>
     </section>

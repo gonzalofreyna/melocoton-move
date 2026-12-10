@@ -5,7 +5,7 @@ import type Konva from "konva";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { Box, Focus, RotateCcw, RotateCw, Scan, Minus, Plus, Move, Maximize2, Minimize2, Sun, Lamp, Moon, ScrollText, Pencil, Check } from "lucide-react";
+import { Box, Focus, RotateCcw, RotateCw, Scan, Minus, Plus, Move, Maximize2, Minimize2, Sun, Lamp, Moon, ScrollText, Pencil, Check, Palette, Shapes, ShoppingBag, Eye, ArrowRight } from "lucide-react";
 import { MAT_DIMENSIONS, type MatShape, type MatFinish } from "../../lib/mat-config";
 import { elementCorners, hitElement, type StudioElement } from "./design-layout";
 import { createStudioEnvironment, lights, prepareRoll, deformRoll, makeShadow, type LightPreset, type RollModel } from "./studio-rendering";
@@ -19,6 +19,12 @@ type Props = {
   rect: Rect;
   editing: boolean;
   editor:ReactNode;
+  shapePicker:ReactNode;
+  finishPicker:ReactNode;
+  orderPanel:ReactNode;
+  downloads:ReactNode;
+  orderTotal:string;
+  quantity:number;
   elements:StudioElement[];
   selectedId:string|null;
   onSelect:(id:string)=>void;
@@ -67,13 +73,23 @@ function disposeObject(object: THREE.Object3D, disposeMaterials = true) {
   });
 }
 
-export default function MatStudioView({ shape, finish, stageRef, rect, editing, editor, elements, selectedId, onSelect, onMove, onEditingChange, onFallback }: Props) {
+export default function MatStudioView({ shape, finish, stageRef, rect, editing, editor, elements, selectedId, onSelect, onMove, onEditingChange, onFallback, shapePicker, finishPicker, orderPanel, downloads, orderTotal, quantity }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const editState=useRef({editing,elements,selectedId,onSelect,onMove,shape});
   editState.current={editing,elements,selectedId,onSelect,onMove,shape};
   const expandButton = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
+  type StudioTab="shape"|"finish"|"engraving"|"view"|"order";
+  const [tab,setTab]=useState<StudioTab>("shape");
+  const panelBody=useRef<HTMLDivElement>(null);
+  const selectTab=(next:StudioTab)=>{
+    setTab(next);
+    onEditingChange(next==="engraving");
+    if(panelBody.current)panelBody.current.scrollTop=0;
+  };
+  const tabs=[{id:"shape" as const,label:"Forma",icon:Shapes},{id:"finish" as const,label:"Acabado",icon:Palette},{id:"engraving" as const,label:"Grabado",icon:Pencil},{id:"view" as const,label:"Vista",icon:Eye},{id:"order" as const,label:"Pedido",icon:ShoppingBag}];
+
   useEffect(() => {
     if (!expanded) return;
     const oldOverflow = document.body.style.overflow;
@@ -210,8 +226,11 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
     outline.frustumCulled=corners.frustumCulled=false;outline.renderOrder=100;corners.renderOrder=101;
     outline.visible=corners.visible=false;scene.add(outline,corners);
     const printCanvas = document.createElement("canvas");
-    printCanvas.width = 768;
-    printCanvas.height = 2048;
+    // WebGL texture storage is allocated on first upload; changing its size
+    // afterwards can silently retain the old GPU texture. UVs are normalized
+    // for every shape, so keep a single atlas size throughout this session.
+    printCanvas.width = window.innerWidth>=1024&&window.devicePixelRatio>=2?1024:768;
+    printCanvas.height = Math.round(printCanvas.width*MAT_DIMENSIONS.clasico.height/MAT_DIMENSIONS.clasico.width);
     const ctx = printCanvas.getContext("2d")!;
     ctx.fillStyle = "#741D32";
     ctx.fillRect(0,0,printCanvas.width,printCanvas.height);
@@ -220,9 +239,9 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
     print.colorSpace = THREE.SRGBColorSpace;
     print.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const roughnessCanvas = document.createElement("canvas");
-    roughnessCanvas.width=768; roughnessCanvas.height=2048;
+    roughnessCanvas.width=printCanvas.width; roughnessCanvas.height=printCanvas.height;
     const rc=roughnessCanvas.getContext("2d")!;
-    rc.fillStyle="#929292"; rc.fillRect(0,0,768,2048);
+    rc.fillStyle="#929292"; rc.fillRect(0,0,roughnessCanvas.width,roughnessCanvas.height);
     const roughness = new THREE.CanvasTexture(roughnessCanvas);
     roughness.flipY=false;
     roughness.anisotropy=print.anisotropy;
@@ -553,6 +572,10 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
     const layer=stage.getLayers()[0];
     if (!layer) return;
     let frame=0,fadeFrame=0;
+    // Load the selected decorative bitmap directly from the catalog. It is
+    // independent of React-Konva's asynchronous image-node lifecycle, so
+    // switching finishes rapidly cannot leave a stale pattern on the mesh.
+    const pattern=finish.type==="texture"?new Image():null;
     const targetCanvas=document.createElement("canvas");
     const mask=document.createElement("canvas");
     const reduce=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -560,12 +583,9 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       if (frame) return;
       frame=requestAnimationFrame(() => {
         frame=0;
-        const pattern=stage.findOne<Konva.Image>(".mat-surface-image")?.image();
-        // Wait for the selected bitmap, not a transient empty/previous texture.
-        if(finish.type==="texture" && (!pattern || (pattern instanceof HTMLImageElement &&
-          (!pattern.complete || !pattern.naturalWidth || new URL(pattern.src,location.href).pathname!==new URL(finish.value,location.href).pathname)))) return;
+        if(pattern && (!pattern.complete || !pattern.naturalWidth)) return;
         const c=r.printCanvas;
-        const cw=window.innerWidth>=1024&&window.devicePixelRatio>=2?1024:768, ch=Math.round(cw*height/width);
+        const cw=c.width,ch=c.height;
         const key=finish.type+":"+finish.value;
         const changed=paintedFinish.current!==null && paintedFinish.current!==key;
         const previous=changed&&!reduce?document.createElement("canvas"):null;
@@ -574,12 +594,10 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
           previous.getContext("2d")?.drawImage(c,0,0);
         }
         cancelAnimationFrame(fadeFrame);fadeFrame=0;
-        if(c.width!==cw||c.height!==ch){c.width=cw;c.height=ch;}
         if(targetCanvas.width!==cw||targetCanvas.height!==ch){targetCanvas.width=cw;targetCanvas.height=ch;}
         const context=targetCanvas.getContext("2d");
         const output=c.getContext("2d");
         const rough=r.roughnessCanvas;
-        if(rough.width!==cw||rough.height!==ch){rough.width=cw;rough.height=ch;}
         const roughContext=rough.getContext("2d");
         if (!context || !roughContext || !output) return;
         roughContext.fillStyle="#929292";roughContext.fillRect(0,0,cw,ch);
@@ -627,8 +645,12 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       });
     };
     layer.on("draw.matStudio",update);
+    if(pattern){pattern.onload=update;pattern.src=finish.value;}
     update();
-    return () => { layer.off("draw.matStudio",update);cancelAnimationFrame(frame);cancelAnimationFrame(fadeFrame); };
+    return () => {
+      if(pattern)pattern.onload=null;
+      layer.off("draw.matStudio",update);cancelAnimationFrame(frame);cancelAnimationFrame(fadeFrame);
+    };
 
   },[ready,stageRef,rect.x,rect.y,rect.width,rect.height,finish]);
 
@@ -651,7 +673,9 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
   ];
   const buttonClass="flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-white/15 bg-black/15 text-white transition hover:bg-white/15 focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-40";
   return (
-    <div ref={panel} role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined} aria-label={expanded ? "Mat Studio 3D · modo inmersivo" : undefined} className={`overflow-hidden bg-[#262321] text-white ${expanded ? "fixed inset-0 z-[120] flex flex-col rounded-none" + (editing ? " lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:grid-rows-[auto_minmax(0,1fr)]" : "") : "rounded-2xl"}`}>
+    <div ref={panel} role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined}
+      aria-label={expanded ? "Mat Studio 3D · modo inmersivo" : "Mat Studio 3D"}
+      className={`overflow-hidden bg-[#262321] text-white lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(340px,400px)] lg:grid-rows-[auto_minmax(0,1fr)] ${expanded?"fixed inset-0 z-[120] flex flex-col rounded-none":"rounded-2xl"}`}>
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-3 lg:col-span-2">
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-[.26em] text-[#d8b7a6]">Melocotón Move</p>
@@ -665,10 +689,10 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
           <button ref={expandButton} type="button" onClick={()=>setExpanded(v=>!v)} className={buttonClass} aria-label={expanded?"Salir del modo inmersivo":"Abrir modo inmersivo"} title={expanded?"Salir del modo inmersivo":"Abrir modo inmersivo"}>{expanded?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button>
         </div>
       </div>
-      <div className={`relative ${expanded ? "min-h-0 flex-1" : ""}`}>
-        <div ref={host} className={`w-full ${expanded ? "h-full" : "h-[295px] sm:h-[420px] lg:h-[460px]"}`} />
+      <div className={`relative min-w-0 ${expanded ? "min-h-0 flex-1" : ""}`}>
+        <div ref={host} className={`w-full ${expanded ? "h-full" : "h-[320px] sm:h-[460px] lg:h-[610px]"}`} />
         <div className="pointer-events-none absolute left-4 top-4 rounded-md border border-white/10 bg-black/25 px-2.5 py-2 text-[10px] uppercase tracking-[.14em] backdrop-blur-sm">
-          <p className="text-white/60">Acabado</p><p className="mt-1 font-semibold">{finish.label}</p>
+          <p className="text-white/60">{shape==="capsula"?"Cápsula":shape==="clasico"?"Clásico":"Bala"} · {MAT_DIMENSIONS[shape].height} × {MAT_DIMENSIONS[shape].width} cm</p><p className="mt-1 font-semibold">{finish.label}</p>
         </div>
         {status==="loading" && <div role="status" className="pointer-events-none absolute inset-0 grid place-items-center bg-[#262321]/70"><span className="rounded-full border border-white/15 bg-black/60 px-4 py-2 text-xs tracking-wide">Preparando tu mat 3D…</span></div>}
         {status==="error" && <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#262321] p-6 text-center"><p className="text-sm">No pudimos cargar la vista 3D en este dispositivo.</p><button type="button" onClick={onFallback} className="rounded-lg bg-white px-4 py-3 text-xs font-bold text-[#262321]">Continuar en 2D</button></div>}
@@ -679,13 +703,24 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
         </div>}
         {status==="ready" && <p className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-1.5 text-[10px] text-white/80"><Move size={13}/> {editing?"Toca o arrastra el grabado":"Arrastra para girar"}</p>}
       </div>
-      {editing ? <div className={`shrink-0 border-t border-white/10 p-3 sm:p-4 ${expanded?"max-h-[48dvh] overflow-y-auto lg:max-h-none lg:border-l lg:border-t-0":""}`}>
+      <aside aria-label="Controles de Mat Studio"
+        className={`flex min-h-0 min-w-0 shrink-0 flex-col border-t border-white/10 lg:border-l lg:border-t-0 ${expanded?"max-h-[50dvh] lg:max-h-none":"max-h-[360px] sm:max-h-[440px] lg:max-h-[610px]"}`}>
+        <nav aria-label="Configurar mat" className="grid shrink-0 grid-cols-5 gap-1 border-b border-white/10 p-2">
+          {tabs.map(({id,label,icon:Icon})=><button key={id} type="button" aria-pressed={tab===id} onClick={()=>selectTab(id)}
+            className={`flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-[10px] font-semibold transition focus-visible:outline focus-visible:outline-[#d8b7a6] ${tab===id?"bg-[#d8b7a6] text-[#262321]":"text-white/70 hover:bg-white/10"}`}><Icon size={17}/>{label}</button>)}
+        </nav>
+        <div ref={panelBody} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4">
+          {tab==="shape"&&<>{shapePicker}<button type="button" onClick={()=>selectTab("finish")} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#d8b7a6]/40 bg-[#d8b7a6]/10 text-xs font-semibold text-[#f2d7c7]">Elegir acabado <ArrowRight size={15}/></button></>}
+          {tab==="finish"&&<>{finishPicker}<button type="button" onClick={()=>selectTab("engraving")} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#d8b7a6]/40 bg-[#d8b7a6]/10 text-xs font-semibold text-[#f2d7c7]">Personalizar grabado <ArrowRight size={15}/></button></>}
+          {tab==="engraving"&&<>
         <div className="mb-3 flex items-center justify-between gap-2">
           <div><p className="text-sm font-semibold">Personaliza tu mat</p><p className="text-[11px] text-white/60">Coloca tus elementos directamente en 3D.</p></div>
-          <button type="button" onClick={()=>onEditingChange(false)} className="flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-[#d8b7a6] px-3 text-xs font-bold text-[#262321]"><Check size={15}/> Listo</button>
+          <button type="button" onClick={()=>selectTab("view")} className="flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-[#d8b7a6] px-3 text-xs font-bold text-[#262321]"><Check size={15}/> Listo</button>
         </div>
         {editor}
-      </div> :       <div className="shrink-0 space-y-2 border-t border-white/10 p-3 pb-[max(.75rem,env(safe-area-inset-bottom))] sm:p-4">
+
+          </>}
+          {tab==="view"&&<>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[10px] font-semibold uppercase tracking-[.17em] text-[#dfc8b9]">Iluminación</p>
           <div role="group" aria-label="Iluminación del estudio" className="flex items-center gap-1">
@@ -699,10 +734,19 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
           <button type="button" disabled={status!=="ready"} className={buttonClass} aria-label="Girar vista a la izquierda" onClick={()=>runtime.current?.rotate(-Math.PI/6)}><RotateCcw size={15}/></button>
           <button type="button" disabled={status!=="ready"} className={buttonClass} aria-label="Girar vista a la derecha" onClick={()=>runtime.current?.rotate(Math.PI/6)}><RotateCw size={15}/></button>
           <button type="button" disabled={status!=="ready"} aria-pressed={rolled} onClick={toggleRoll} className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#d8b7a6]/40 bg-[#d8b7a6]/10 px-2 text-xs font-semibold text-[#f2d7c7] transition hover:bg-[#d8b7a6]/20 disabled:opacity-40"><ScrollText size={15}/>{rolled?"Extender":"Enrollar"}</button>
-          <button type="button" onClick={()=>onEditingChange(true)} className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#d8b7a6] px-2 text-xs font-semibold text-[#262321] transition hover:bg-[#e9cbb9]"><Pencil size={15}/> Personalizar</button>
+          <button type="button" onClick={()=>selectTab("engraving")} className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#d8b7a6] px-2 text-xs font-semibold text-[#262321] transition hover:bg-[#e9cbb9]"><Pencil size={15}/> Personalizar</button>
         </div>
         <p className="text-[10px] leading-relaxed text-white/50">Modelo a escala real · Materiales y grabado ilustrativos. La iluminación puede variar el color percibido.</p>
-      </div>}
+
+          {downloads}
+          </>}
+          {tab==="order"&&<>{orderPanel}{downloads}</>}
+        </div>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-white/10 bg-[#262321] p-3 pb-[max(.75rem,env(safe-area-inset-bottom))] sm:px-4">
+          <div className="min-w-0"><p className="text-[10px] text-white/60">{quantity} {quantity===1?"mat":"mats"} · Envío gratis</p><p className="text-base font-bold tabular-nums">{orderTotal}</p></div>
+          {tab==="order"?<button type="button" onClick={()=>selectTab("view")} className="min-h-11 rounded-lg border border-white/20 px-3 text-xs font-semibold text-white">Seguir diseñando</button>:<button type="button" onClick={()=>selectTab("order")} className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg bg-[#d8b7a6] px-3 text-xs font-bold text-[#262321] hover:bg-[#e9cbb9]"><ShoppingBag size={16}/> Revisar pedido</button>}
+        </div>
+      </aside>
     </div>
   );
 }
