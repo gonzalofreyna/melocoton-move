@@ -71,3 +71,23 @@ Regenerate all source assets with Blender (see stack above) and verify via
 `python scripts/validate_mat_studio_models.py`. Original finish patterns in
 `public/images/mat_textures` remain low resolution and should eventually be
 replaced with the approved high-resolution patterns.
+
+## Atelier v3 — single-view engraving editor
+
+- Three.js is the only normal design view. Selecting **Personalizar** unrolls
+  the mat and aligns the camera from above without switching renderers. The
+  previous 2D canvas is kept internal for texture generation and exports, with
+  a visible 2D fallback only if WebGL cannot load.
+- Tap an existing text/logo to select it, then drag it along the surface. Tap
+  an empty spot to move the selected element there. An outline marks selection
+  without affecting the printable design.
+- Each element has size, top/center/bottom alignment, rotation and removal
+  controls; fine horizontal/vertical adjustments and precise rotation are
+  collapsed by default. Logo width is shown in physical centimeters. Its
+  aspect ratio and rotated bounding box are constrained to the printable area.
+- Engraving uses a darker tone for both logos and text to approximate laser
+  darkening, rather than a bright printed color. Actual contrast still depends
+  on the finish and laser settings.
+- Desktop immersive editing uses a side panel; mobile uses a compact drawer.
+  Finish, quantity, shape, prices, checkout, and artwork exports retain the
+  existing customizer flow.

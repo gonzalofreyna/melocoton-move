@@ -8,13 +8,14 @@ import {
   Rect,
   Group,
   Image as KonvaImage,
-  Transformer,
   Text as KonvaText,
 } from "react-konva";
 import useImage from "use-image";
 import jsPDF from "jspdf";
 import dynamic from "next/dynamic";
-import { Box, Pencil } from "lucide-react";
+import { Pencil } from "lucide-react";
+import { logoLayout, clamp, type LogoItem, type StudioElement } from "./mat-studio/design-layout";
+import StudioDesignControls from "./mat-studio/StudioDesignControls";
 
 const MatStudioView = dynamic(() => import("./mat-studio/MatStudioView"), {
   ssr: false,
@@ -38,14 +39,7 @@ const TEXT_PRESETS: { value: TextPosition; label: string; x: number; y: number }
   { value: "inferior-derecha", label: "Abajo der.", x: 95, y: 82 },
 ];
 type EngravingItem = { id: string; text: string; font: "elegante" | "moderna" | "manuscrita"; position: TextPosition; sizeCm: number; rotation: number; x: number; y: number };
-type LogoItem = {
-  id: string;
-  src: string;
-  x: number;
-  y: number;
-  widthPercent: number;
-  rotation: number;
-};
+
 
 const MAT_DIMENSIONS: Record<MatShape, { height: number; width: number }> = {
   clasico: { height: 182, width: 69 },
@@ -137,120 +131,46 @@ function getMatRadius(shape: MatShape, width: number) {
   return [width / 2, width / 2, bottom, bottom];
 }
 
-function LogoImage({
-  logo,
-  matWidth,
-  matHeight,
-  matX,
-  matY,
-  tintColor,
-  selected,
-  onSelect,
-  onChange,
-}: {
-  logo: LogoItem;
-  matWidth: number;
-  matHeight: number;
-  matX: number;
-  matY: number;
-  tintColor: string | null;
-  selected: boolean;
-  onSelect: () => void;
-  onChange: (logo: LogoItem) => void;
+function LogoImage({logo, layout, matWidth, matHeight, matX, matY, tintColor, onSelect, onMove}:{
+  logo:LogoItem;
+  layout:ReturnType<typeof logoLayout>;
+  matWidth:number; matHeight:number; matX:number; matY:number;
+  tintColor:string; onSelect:()=>void; onMove:(x:number,y:number)=>void;
 }) {
-  const [image] = useImage(logo.src);
-  const tintedImage = useMemo(() => {
-    if (!image || !tintColor || typeof document === "undefined") return image;
-    try {
-      const canvas = document.createElement("canvas");
-      canvas.width = image.naturalWidth || image.width;
-      canvas.height = image.naturalHeight || image.height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx || !canvas.width || !canvas.height) return image;
-      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-      ctx.globalCompositeOperation = "source-in";
-      ctx.fillStyle = tintColor;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      return canvas;
-    } catch { return image; }
-  }, [image, tintColor]);
-  const shapeRef = useRef<any>(null);
-  const transformerRef = useRef<any>(null);
+  const [image]=useImage(logo.src);
+  const tint=useMemo(()=>{
+    if(!image||typeof document==="undefined")return undefined;
+    const canvas=document.createElement("canvas");
+    // Logo alpha is the laser mask; even multicoloured artwork burns dark.
+    const scale=Math.min(1,2048/Math.max(image.naturalWidth,image.naturalHeight));
+    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
+    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+    const ctx=canvas.getContext("2d");
+    if(!ctx)return image;
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    ctx.globalCompositeOperation="source-in";
+    ctx.fillStyle=tintColor;ctx.fillRect(0,0,canvas.width,canvas.height);
+    return canvas;
+  },[image,tintColor]);
+  const w=layout.width*matWidth,h=layout.height*matHeight;
+  return <KonvaImage name="mat-engraving" image={tint}
+    x={matX+layout.x*matWidth} y={matY+layout.y*matHeight}
+    offsetX={w/2} offsetY={h/2} width={w} height={h} rotation={logo.rotation}
+    draggable onClick={onSelect} onTap={onSelect}
+    dragBoundFunc={pos=>({
+      x:clamp(pos.x,matX+layout.minX*matWidth,matX+layout.maxX*matWidth),
+      y:clamp(pos.y,matY+layout.minY*matHeight,matY+layout.maxY*matHeight),
+    })}
+    onDragEnd={e=>onMove((e.target.x()-matX)/matWidth,(e.target.y()-matY)/matHeight)}/>;
+}
 
-  const logoWidth = (matWidth * logo.widthPercent) / 100;
-  const ratio = image ? image.height / image.width : 1;
-  const logoHeight = logoWidth * ratio;
-  const snapRotation = (degrees: number) => ((Math.round(degrees / 45) * 45) % 360 + 360) % 360;
-
-  useMemo(() => {
-    if (selected && transformerRef.current && shapeRef.current) {
-      transformerRef.current.nodes([shapeRef.current]);
-      transformerRef.current.getLayer()?.batchDraw();
-    }
-  }, [selected]);
-
-  return (
-    <>
-      <KonvaImage
-        ref={shapeRef}
-        name="mat-engraving"
-        image={tintedImage}
-        x={matX + logo.x * matWidth + logoWidth / 2}
-        y={matY + logo.y * matHeight + logoHeight / 2}
-        offsetX={logoWidth / 2}
-        offsetY={logoHeight / 2}
-        width={logoWidth}
-        height={logoHeight}
-        rotation={logo.rotation}
-        draggable
-        onClick={onSelect}
-        onTap={onSelect}
-        onDragEnd={(e) => {
-          onChange({
-            ...logo,
-            x: (e.target.x() - logoWidth / 2 - matX) / matWidth,
-            y: (e.target.y() - logoHeight / 2 - matY) / matHeight,
-          });
-        }}
-        onTransformEnd={() => {
-          const node = shapeRef.current;
-          const scaleX = node.scaleX();
-
-          node.scaleX(1);
-          node.scaleY(1);
-
-          const newWidth = Math.max(20, node.width() * scaleX);
-          const newPercent = Math.round((newWidth / matWidth) * 100);
-          const boundedWidth = matWidth * Math.min(100, Math.max(5, newPercent)) / 100;
-          const boundedHeight = boundedWidth * ratio;
-
-          onChange({
-            ...logo,
-            x: (node.x() - boundedWidth / 2 - matX) / matWidth,
-            y: (node.y() - boundedHeight / 2 - matY) / matHeight,
-            rotation: snapRotation(node.rotation()),
-            widthPercent: Math.min(100, Math.max(5, newPercent)),
-          });
-        }}
-      />
-
-      {selected && (
-        <Transformer
-          ref={transformerRef}
-          rotateEnabled
-          rotationSnaps={[0, 45, 90, 135, 180, 225, 270, 315]}
-          rotationSnapTolerance={23}
-          keepRatio
-          enabledAnchors={[
-            "top-left",
-            "top-right",
-            "bottom-left",
-            "bottom-right",
-          ]}
-        />
-      )}
-    </>
-  );
+function readLogoAspect(src:string):Promise<number>{
+  return new Promise((resolve,reject)=>{
+    const image=new Image();
+    image.onload=()=>image.naturalWidth>0&&image.naturalHeight>0?resolve(image.naturalHeight/image.naturalWidth):reject(new Error("Logo vacío"));
+    image.onerror=()=>reject(new Error("No se pudo leer el logo"));
+    image.src=src;
+  });
 }
 function MatTexture({
   src,
@@ -391,7 +311,8 @@ export default function MatCustomizer() {
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [promotionMode, setPromotionMode] = useState<"single10" | "msi15" | "volume20">("single10");
 
-  const [viewMode, setViewMode] = useState<"studio" | "editor">("studio");
+  const [viewMode, setViewMode] = useState<"studio" | "fallback">("studio");
+  const [designOpen,setDesignOpen]=useState(false);
   const [desktop, setDesktop] = useState(false);
   useEffect(() => {
     const media = window.matchMedia("(min-width: 1024px)");
@@ -401,15 +322,14 @@ export default function MatCustomizer() {
     return () => media.removeEventListener("change", sync);
   }, []);
   const [previewWidth, setPreviewWidth] = useState(420);
-  const showEditor = () => {
-    setViewMode("editor");
-    if (window.matchMedia("(max-width: 1023px)").matches && mobileStep !== "design") {
-      setMobileStep("design");
-    }
+  const showDesigner = () => {
+    setDesignOpen(true);
+    if (window.matchMedia("(max-width: 1023px)").matches && mobileStep !== "design") setMobileStep("design");
   };
+  const showFallback = () => {setViewMode("fallback");setDesignOpen(true);};
   useEffect(() => {
-    if (mobileStep === "design") setViewMode("editor");
-    if (mobileStep === "shape" || mobileStep === "color" || mobileStep === "preview") setViewMode("studio");
+    if (mobileStep === "design") setDesignOpen(true);
+    if (mobileStep === "shape" || mobileStep === "color" || mobileStep === "preview" || mobileStep === "checkout") setDesignOpen(false);
     if (previousMobileStep.current === mobileStep) return;
     previousMobileStep.current = mobileStep;
     if (window.matchMedia("(max-width: 1023px)").matches) {
@@ -452,8 +372,8 @@ export default function MatCustomizer() {
   const matX = (stageWidth - matWidth) / 2;
   const engravingFonts = { elegante: "Georgia", moderna: "Arial", manuscrita: "cursive" };
   const engravingColor = finish.type === "solid" && /^#[0-9a-f]{6}$/i.test(finish.value)
-    ? "#" + [1, 3, 5].map((i) => Math.max(0, Math.round(parseInt(finish.value.slice(i, i + 2), 16) * 0.4)).toString(16).padStart(2, "0")).join("")
-    : "#554b46";
+    ? "#" + [1, 3, 5].map((i) => Math.max(0, Math.round(parseInt(finish.value.slice(i, i + 2), 16) * 0.24)).toString(16).padStart(2, "0")).join("")
+    : "#241b19";
   const matY = Math.round(stageHeight * 0.06);
   const engravingGeometry = (item: EngravingItem) => {
     // Use physical proportions and a conservative printable rectangle inside
@@ -644,16 +564,17 @@ export default function MatCustomizer() {
             return;
           }
         }
+        let aspect:number;
+        try {aspect=await readLogoAspect(src);}
+        catch {setUploadMessage("No pudimos leer el logo. Intenta con un SVG o PNG con fondo transparente.");return;}
         const newLogo: LogoItem = {
-          id: crypto.randomUUID(),
-          src,
-          x: 0.375,
-          y: 0.4,
-          widthPercent: 25,
-          rotation: 0,
+          id: crypto.randomUUID(),src,name:file.name,aspect,
+          x:.5,y:.5,widthPercent:25,rotation:0,
         };
         setLogos((prev) => [...prev, newLogo]);
         setSelectedLogoId(newLogo.id);
+        setPersonalizeMode("logo");
+        setDesignOpen(true);
         if (file.type === "image/svg+xml" || src !== original) setUploadMessage(file.type === "image/svg+xml" ? "Logo SVG cargado" : "Logo trazado automáticamente");
       };
       reader.readAsDataURL(file);
@@ -661,14 +582,27 @@ export default function MatCustomizer() {
   };
 
   const updateLogo = (updatedLogo: LogoItem) => {
-    setLogos((prev) =>
-      prev.map((logo) => (logo.id === updatedLogo.id ? updatedLogo : logo)),
-    );
+    const layout=logoLayout(updatedLogo,shape,matDimensions.width,matDimensions.height);
+    setLogos(prev=>prev.map(logo=>logo.id===updatedLogo.id?{
+      ...updatedLogo,x:layout.x,y:layout.y,widthPercent:layout.effectivePercent,
+    }:logo));
+  };
+  const selectElement=(id:string)=>{
+    if(logos.some(logo=>logo.id===id)){setPersonalizeMode("logo");setSelectedLogoId(id);}
+    else if(engravings.some(text=>text.id===id)){setPersonalizeMode("text");setSelectedTextId(id);}
+  };
+  const moveElement=(id:string,x:number,y:number,position:TextPosition="libre")=>{
+    const logo=logos.find(l=>l.id===id);
+    if(logo){updateLogo({...logo,x,y});return;}
+    const item=engravings.find(t=>t.id===id);
+    if(!item)return;
+    const g=engravingGeometry(item);
+    updateText(id,{position,
+      x:g.travelX?clamp((x*matWidth-g.minX)/g.travelX*100,0,100):50,
+      y:g.travelY?clamp((y*matHeight-g.minY)/g.travelY*100,0,100):50});
   };
 
   const downloadPNG = () => {
-    setSelectedLogoId(null);
-
     requestAnimationFrame(() => {
       const dataURL = stageRef.current.toDataURL({
         pixelRatio: 3,
@@ -682,8 +616,6 @@ export default function MatCustomizer() {
   };
 
   const downloadPDF = () => {
-    setSelectedLogoId(null);
-
     requestAnimationFrame(() => {
       const dataURL = stageRef.current.toDataURL({
         pixelRatio: 3,
@@ -713,8 +645,6 @@ export default function MatCustomizer() {
   };
   const handleWhatsAppOrder = () => {
     if (!stageRef.current) return;
-
-    setSelectedLogoId(null);
 
     requestAnimationFrame(() => {
       const dataURL = stageRef.current.toDataURL({
@@ -760,9 +690,58 @@ export default function MatCustomizer() {
     if (!selectedLogoId) return;
     const remaining = logos.filter((logo) => logo.id !== selectedLogoId);
     setLogos(remaining);
-    // Si quedan logos, mantener seleccionado uno para mostrar tamaño y rotación.
     setSelectedLogoId(remaining.length ? remaining[remaining.length - 1].id : null);
+    if(!remaining.length && engravings.length){setPersonalizeMode("text");setSelectedTextId(engravings[0].id);}
   };
+  const selectedId=personalizeMode==="logo"?selectedLogoId:selectedTextId;
+  const chosenLogo=personalizeMode==="logo"?selectedLogo:undefined;
+  const chosenText=personalizeMode==="text"?selectedText:undefined;
+  const selectedLogoLayout=chosenLogo?logoLayout(chosenLogo,shape,matDimensions.width,matDimensions.height):null;
+  const selectedTextLayout=chosenText?engravingGeometry(chosenText):null;
+  const elements:StudioElement[]=[
+    ...engravings.filter(t=>t.text.trim()).map(t=>{
+      const g=engravingGeometry(t);
+      return {id:t.id,kind:"text" as const,x:g.centerX/matWidth,y:g.centerY/matHeight,width:g.width/matWidth,height:g.height/matHeight,rotation:t.rotation};
+    }),
+    ...logos.map(logo=>{
+      const g=logoLayout(logo,shape,matDimensions.width,matDimensions.height);
+      return {id:logo.id,kind:"logo" as const,x:g.x,y:g.y,width:g.width,height:g.height,rotation:logo.rotation};
+    }),
+  ];
+  const selectedElement=elements.find(e=>e.id===selectedId);
+  const editItems=[
+    ...engravings.map((t,i)=>({id:t.id,kind:"text" as const,label:`Texto ${i+1}${t.text.trim()?" · "+t.text.trim().slice(0,26):" · nuevo"}`})),
+    ...logos.map((l,i)=>({id:l.id,kind:"logo" as const,label:`Logo ${i+1} · ${l.name}`})),
+  ];
+  const onAddDesignText=()=>{
+    const empty=engravings.find(t=>!t.text.trim());
+    setPersonalizeMode("text");setDesignOpen(true);
+    if(empty)setSelectedTextId(empty.id);else addText();
+  };
+  const placeSelected=(position:"top"|"center"|"bottom")=>{
+    if(!selectedId)return;
+    const y=position==="center" ? .5 : position==="top" ?(selectedLogoLayout?.minY??(selectedTextLayout?selectedTextLayout.minY/matHeight:0)):
+      (selectedLogoLayout?.maxY??(selectedTextLayout?(selectedTextLayout.minY+selectedTextLayout.travelY)/matHeight:1));
+    moveElement(selectedId,.5,y,position==="center"?"centro":position==="top"?"superior":"inferior");
+  };
+  const editor=<StudioDesignControls items={editItems} selectedId={selectedId||null}
+    selectedKind={chosenLogo?"logo":chosenText?"text":null} onSelect={selectElement}
+    onAddText={onAddDesignText} onUpload={handleLogoUpload} uploadMessage={uploadMessage}
+    text={chosenText?.text} font={chosenText?.font}
+    onText={value=>chosenText&&updateText(chosenText.id,{text:value})}
+    onFont={value=>chosenText&&updateText(chosenText.id,{font:value as EngravingItem["font"]})}
+    size={chosenLogo?selectedLogoLayout?.effectivePercent??25:chosenText?.sizeCm??6}
+    sizeLabel={chosenLogo?`${(selectedLogoLayout?.widthCm??0).toFixed(1)} cm de ancho`:`${(selectedTextLayout?.effectiveSizeCm??0).toFixed(1)} cm de alto`}
+    minSize={chosenLogo?Math.min(5,selectedLogoLayout?.maxPercent??5):.5}
+    maxSize={chosenLogo?selectedLogoLayout?.maxPercent??100:6} sizeStep={chosenLogo?.id?1:.1}
+    onSize={value=>chosenLogo?updateLogo({...chosenLogo,widthPercent:value}):chosenText&&updateText(chosenText.id,{sizeCm:value})}
+    rotation={chosenLogo?.rotation??chosenText?.rotation??0}
+    onRotate={value=>{const rotation=((value+180)%360+360)%360-180;
+      if(chosenLogo)updateLogo({...chosenLogo,rotation});else if(chosenText)updateText(chosenText.id,{rotation});}}
+    onPlace={placeSelected}
+    onRemove={()=>{if(chosenLogo)removeSelectedLogo();else if(chosenText){removeText(chosenText.id);const next=engravings.find(t=>t.id!==chosenText.id);if(next)setSelectedTextId(next.id);else if(logos.length){setPersonalizeMode("logo");setSelectedLogoId(logos[0].id);}}}}
+    position={{x:selectedElement?.x??.5,y:selectedElement?.y??.5}} onPosition={(x,y)=>selectedId&&moveElement(selectedId,x,y)}
+    hasSelected={!!(chosenLogo||chosenText?.text.trim())}/>;
 
   return (
     <section aria-label="Personalizador de tapetes" className="bg-white px-3 pb-12 pt-5 sm:px-6 sm:pb-16 sm:pt-8">
@@ -927,179 +906,13 @@ export default function MatCustomizer() {
                 <button type="button" onClick={() => setMobileStep("design")} className="mm-button mt-5 w-full py-3 lg:hidden">Hazlo tuyo →</button>
               </div>
 
-              <div className={`order-3 rounded-2xl border border-brand-line bg-white p-4 shadow-editorial sm:rounded-[2rem] sm:p-5 md:p-8 lg:border-0 lg:p-0 lg:shadow-none lg:mb-4 ${mobileStep === "design" ? "" : "hidden lg:block"}`}>
-                <h2 className="mb-2 text-base font-semibold text-gray-900 sm:mb-4 sm:text-lg">
-                  Hazlo tuyo: nombre o logo
-                </h2>
-                <div className="lg:hidden">
-                  <p className="mb-3 text-sm text-gray-600">Elige cómo quieres personalizarlo. Puedes usar las dos opciones.</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button type="button" aria-pressed={personalizeMode === "text"} onClick={() => setPersonalizeMode("text")}
-                      className={`min-h-12 rounded-xl border px-2 text-sm font-semibold ${personalizeMode === "text" ? "border-brand-wine bg-brand-sand" : "border-gray-200"}`}>Escribir texto</button>
-                    <button type="button" aria-pressed={personalizeMode === "logo"} onClick={() => setPersonalizeMode("logo")}
-                      className={`min-h-12 rounded-xl border px-2 text-sm font-semibold ${personalizeMode === "logo" ? "border-brand-wine bg-brand-sand" : "border-gray-200"}`}>Subir logo</button>
-                  </div>
-                  {personalizeMode === "text" ? (
-                    <div className="mt-4 space-y-3">
-                      {engravings.map((item, index) => (
-                        <div key={item.id} className="rounded-xl border border-brand-line p-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <label htmlFor={`mat-text-${item.id}`} className="text-sm font-semibold">Nombre o frase {engravings.length > 1 ? index + 1 : ""}</label>
-                            {(item.text || engravings.length > 1) && <button type="button" onClick={() => removeText(item.id)} className="min-h-10 text-xs font-semibold text-red-700">Eliminar</button>}
-                          </div>
-                          <textarea id={`mat-text-${item.id}`} rows={3} maxLength={120} value={item.text}
-                            onFocus={() => setSelectedTextId(item.id)} onChange={e => updateText(item.id, {text:e.target.value})}
-                            placeholder="Ej. Ana Victoria o una dedicatoria" className="mt-1 min-h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-base" />
-                          <div className="mt-3 grid grid-cols-2 gap-2">
-                            <label className="text-xs font-semibold">Estilo de letra
-                              <select value={item.font} onChange={e=>updateText(item.id,{font:e.target.value as EngravingItem["font"]})}
-                                className="mt-1 min-h-11 w-full rounded-lg border border-gray-300 bg-white px-2 text-sm">
-                                <option value="elegante">Elegante</option><option value="moderna">Moderna</option><option value="manuscrita">Manuscrita</option>
-                              </select>
-                            </label>
-                            <label className="text-xs font-semibold">Ubicación
-                              <select value={["superior","centro","inferior"].includes(item.position) ? item.position : "centro"}
-                                onChange={e=>{const p=TEXT_PRESETS.find(p=>p.value===e.target.value);if(p)updateText(item.id,{position:p.value,x:p.x,y:p.y});}}
-                                className="mt-1 min-h-11 w-full rounded-lg border border-gray-300 bg-white px-2 text-sm">
-                                <option value="superior">Arriba</option><option value="centro">Centro</option><option value="inferior">Abajo</option>
-                              </select>
-                            </label>
-                          </div>
-                          <div className="mt-3 text-sm text-gray-600">
-                            <p className="text-right text-xs">{item.text.length}/120 caracteres</p>
-                            <label className="mt-2 block text-xs">Tamaño de letra: {engravingGeometry(item).effectiveSizeCm} cm
-                              <input type="range" min="0.5" max="6" step="0.1" value={item.sizeCm}
-                                onChange={e=>updateText(item.id,{sizeCm:Number(e.target.value)})} className="mt-2 w-full accent-brand-wine"/>
-                            </label>
-                          <p className="mt-1 text-xs">El texto se ajusta automáticamente al espacio disponible.</p></div>
-                        </div>
-                      ))}
-                      <button type="button" onClick={addText} className="min-h-11 w-full rounded-xl border border-brand-wine text-sm font-semibold text-brand-wine">+ Añadir otro texto</button>
-                      <button type="button" onClick={()=>setPersonalizeMode("logo")} className="min-h-11 w-full text-sm font-medium text-brand-wine">También quiero agregar mi logo →</button>
-                    </div>
-                  ) : (
-                    <div className="mt-4 space-y-3">
-                      <label className="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-brand-wine bg-brand-sand/40 p-4 text-center">
-                        <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" multiple className="sr-only" onChange={e=>handleLogoUpload(e.target.files)} />
-                        <span className="font-semibold">Seleccionar mi logo</span>
-                        <span className="mt-1 text-xs text-gray-600">PNG, JPG, WEBP o SVG</span>
-                      </label>
-                      {uploadMessage && <p role="status" className="text-sm text-green-700">{uploadMessage}</p>}
-                      {logos.length > 0 && <p className="text-sm font-semibold text-gray-700">{logos.length} {logos.length === 1 ? "archivo cargado" : "archivos cargados"} ✓</p>}
-                      <button type="button" onClick={()=>setPersonalizeMode("text")} className="min-h-11 w-full text-sm font-medium text-brand-wine">También quiero escribir un texto →</button>
-                    </div>
-                  )}
-                </div>
+              <div className={`order-3 rounded-2xl border border-brand-line bg-white p-4 shadow-editorial sm:p-5 lg:mb-4 lg:p-4 ${mobileStep==="design"?"":"hidden lg:block"}`}>
                 <div className="hidden lg:block">
-                <div className="mb-4 space-y-3">
-                  {engravings.map((item,index) => (
-                    <div key={item.id} className="space-y-3 rounded-xl border border-brand-line bg-brand-sand/40 p-3 sm:p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <button type="button" onClick={() => setSelectedTextId(item.id)}
-                          className="text-sm font-semibold text-gray-900">Texto {index+1} {selectedTextId===item.id ? "· Seleccionado" : ""}</button>
-                        <button type="button" onClick={() => removeText(item.id)}
-                          className="rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700"
-                          aria-label={`Eliminar texto ${index+1}`}>Eliminar</button>
-                      </div>
-                      <label className="block text-xs font-semibold text-gray-800">Nombre, iniciales o frase
-                        <textarea rows={2} maxLength={120} value={item.text} onFocus={() => setSelectedTextId(item.id)}
-                          onChange={e => updateText(item.id,{text:e.target.value})}
-                          placeholder="Ej. Sofía o una frase corta" className="mt-1 min-h-11 w-full rounded-xl border border-gray-300 bg-white px-3 text-base text-gray-900"/>
-                      </label>
-                      <p className="text-right text-xs text-gray-500">{item.text.length}/120 caracteres</p>
-                      <label className="block text-xs font-semibold text-gray-800">
-                        Altura aproximada del texto: {item.sizeCm.toFixed(1)} cm
-                        <input type="range" min="0.5" max="6" step="0.1" value={item.sizeCm}
-                          onChange={e => updateText(item.id,{sizeCm:Number(e.target.value)})}
-                          className="mt-2 w-full accent-brand-wine" aria-label={`Tamaño del texto ${index+1}`}/>
-                        <span className="mt-1 flex justify-between text-xs text-gray-500"><span>Pequeño</span><span>Grande</span></span>
-                      </label>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <label className="text-xs font-semibold text-gray-800">Tipografía
-                          <select value={item.font} onChange={e => updateText(item.id,{font:e.target.value as EngravingItem["font"]})}
-                            className="mt-1 min-h-11 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm">
-                            <option value="elegante">Elegante · Serif</option><option value="moderna">Minimalista · Sans</option><option value="manuscrita">Manuscrita</option>
-                          </select>
-                        </label>
-                      </div>
-                      <p className="text-xs font-semibold text-gray-800">¿Dónde lo ponemos?</p>
-                      <div className="grid grid-cols-3 gap-2">
-                        {TEXT_PRESETS.filter(p=>["superior","centro","inferior"].includes(p.value)).map(preset=>(
-                          <button key={preset.value} type="button"
-                            onClick={()=>updateText(item.id,{position:preset.value,x:preset.x,y:preset.y})}
-                            aria-pressed={item.position===preset.value}
-                            className={`min-h-11 rounded-xl border px-2 py-2 text-xs font-semibold ${item.position===preset.value?"border-brand-wine bg-brand-sand":"border-gray-300 bg-white"}`}>
-                            {preset.value==="superior"?"Arriba":preset.value==="inferior"?"Abajo":"Centro"}
-                          </button>
-                        ))}
-                      </div>
-                      <details className="rounded-xl border border-gray-200 bg-white p-3">
-                        <summary className="cursor-pointer text-sm font-semibold text-gray-800">Más opciones (opcional)</summary>
-                        <p className="mt-3 text-xs font-semibold text-gray-700">Colocar en una esquina</p>
-                        <div className="mt-2 grid grid-cols-3 gap-2">
-                          {TEXT_PRESETS.filter(p=>!["superior","centro","inferior"].includes(p.value)).map(preset=>(
-                            <button key={preset.value} type="button"
-                              onClick={()=>updateText(item.id,{position:preset.value,x:preset.x,y:preset.y})}
-                              aria-pressed={item.position===preset.value}
-                              className={`min-h-11 rounded-lg border px-1 py-2 text-[11px] ${item.position===preset.value?"border-brand-wine bg-brand-sand":"border-gray-300"}`}>
-                              {preset.label}
-                            </button>
-                          ))}
-                        </div>
-                        <label className="mt-4 block text-xs font-semibold text-gray-700">
-                          Girar: {item.rotation}°
-                          <input type="range" min="-90" max="90" step="5" value={item.rotation}
-                            onChange={e=>updateText(item.id,{rotation:Number(e.target.value)})}
-                            className="mt-2 w-full accent-brand-wine" aria-label={`Girar texto ${index+1}`}/>
-                        </label>
-                        <p className="mt-3 text-xs text-gray-600">Coordenadas aproximadas: X {engravingGeometry(item).xCm} cm · Y {engravingGeometry(item).yCm} cm.</p>
-                      </details>
-                    </div>
-                  ))}
-                  <button type="button" onClick={addText} className="min-h-11 w-full rounded-xl border border-brand-wine bg-white px-4 py-2 text-sm font-semibold text-brand-wine">
-                    + Añadir otro texto
-                  </button>
-                  <p className="text-xs leading-5 text-gray-600">Puedes mover el texto sobre el tapete. La vista previa es ilustrativa.</p>
+                  <h2 className="text-base font-semibold text-gray-900">Tu grabado personal</h2>
+                  <p className="mt-1 text-sm text-gray-600">Añade tu logo o texto y colócalo directamente sobre el tapete 3D.</p>
+                  <button type="button" onClick={showDesigner} className="mm-button-outline mt-3 flex min-h-11 w-full items-center justify-center gap-2 text-sm font-semibold"><Pencil size={16}/> Personalizar grabado</button>
                 </div>
-                <p className="mb-2 text-xs font-semibold text-gray-600">O sube un logo o diseño</p>
-
-                <label className="flex min-h-14 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-center transition hover:border-gray-500 sm:rounded-3xl sm:px-5 sm:py-8">
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => handleLogoUpload(e.target.files)}
-                  />
-
-                  <span className="text-base font-semibold text-gray-900">
-                    Subir logo o diseño
-                  </span>
-
-                  <span className="mt-1 text-sm text-gray-500">
-                    PNG, JPG, WEBP o SVG. Puedes subir más de una imagen.
-                  </span>
-
-                  <span className="mt-3 hidden max-w-md text-xs leading-5 text-gray-600 sm:block sm:rounded-2xl sm:bg-white sm:px-4 sm:py-3 sm:text-sm sm:leading-6 sm:shadow-sm">
-                    Para mejor resultado, sube tu logo en{" "}
-                    <strong className="font-semibold text-gray-900">
-                      PNG con fondo transparente
-                    </strong>{" "}
-                    o{" "}
-                    <strong className="font-semibold text-gray-900">SVG</strong>
-                    . Si tu imagen tiene fondo blanco, se verá sobre el mat.
-                  </span>
-                </label>
-
-                {uploadMessage && (
-                  <div className="mt-4 rounded-2xl border border-green-100 bg-green-50 px-4 py-3 text-sm font-medium text-green-700">
-                    {uploadMessage}
-                  </div>
-                )}
-
-
-                </div>
-                <button type="button" onClick={() => setMobileStep("preview")} className="mm-button mt-5 w-full py-3 lg:hidden">Ver mi tapete →</button>
+                <button type="button" onClick={()=>setMobileStep("preview")} className="mm-button w-full py-3 lg:hidden">Ver mi tapete →</button>
               </div>
             </div>
             <div id="mat-checkout" className={`order-4 mb-4 scroll-mt-[155px] rounded-2xl border border-brand-line bg-white p-4 sm:mb-8 sm:rounded-3xl sm:p-5 ${mobileStep === "checkout" ? "" : "hidden lg:block"}`}>
@@ -1245,14 +1058,12 @@ export default function MatCustomizer() {
                 </div>
               </div>
 
-              <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-brand-sand p-1" role="group" aria-label="Modo de visualización">
-                <button type="button" aria-pressed={viewMode === "studio"} onClick={() => setViewMode("studio")} className={`flex min-h-10 items-center justify-center gap-2 rounded-lg text-xs font-semibold transition sm:text-sm ${viewMode === "studio" ? "bg-brand-wine text-white shadow-sm" : "text-brand-ink"}`}><Box size={17}/> Vista 3D</button>
-                <button type="button" aria-pressed={viewMode === "editor"} onClick={showEditor} className={`flex min-h-10 items-center justify-center gap-2 rounded-lg text-xs font-semibold transition sm:text-sm ${viewMode === "editor" ? "bg-brand-wine text-white shadow-sm" : "text-brand-ink"}`}><Pencil size={16}/> Editar 2D</button>
-              </div>
               <div className="relative w-full" ref={previewWrapRef}>
-                {viewMode === "studio" && (desktop || ["shape","color","design","preview"].includes(mobileStep)) && <MatStudioView shape={shape} finish={finish} stageRef={stageRef} rect={{x:matX,y:matY,width:matWidth,height:matHeight}} onEdit={showEditor} onFallback={showEditor}/>}
+                {viewMode === "studio" && (desktop || ["shape","color","design","preview"].includes(mobileStep)) && <MatStudioView shape={shape} finish={finish} stageRef={stageRef} rect={{x:matX,y:matY,width:matWidth,height:matHeight}}
+                  editing={designOpen} editor={editor} elements={elements} selectedId={selectedId||null}
+                  onSelect={selectElement} onMove={moveElement} onEditingChange={setDesignOpen} onFallback={showFallback}/>}
                 <div
-                  aria-hidden={viewMode !== "editor"}
+                  aria-hidden={viewMode !== "fallback"}
                   className={`flex w-full justify-center overflow-hidden rounded-xl bg-brand-sand sm:rounded-[1.5rem] ${viewMode === "studio" ? "pointer-events-none invisible absolute inset-x-0 top-0" : ""}`}
                 >
                 <div
@@ -1267,11 +1078,11 @@ export default function MatCustomizer() {
                     height={stageHeight}
                     onMouseDown={(e) => {
                       const clickedEmpty = e.target === e.target.getStage();
-                      if (clickedEmpty) setSelectedLogoId(null);
+                      if (clickedEmpty && viewMode==="fallback") setSelectedLogoId(null);
                     }}
                     onTouchStart={(e) => {
                       const clickedEmpty = e.target === e.target.getStage();
-                      if (clickedEmpty) setSelectedLogoId(null);
+                      if (clickedEmpty && viewMode==="fallback") setSelectedLogoId(null);
                     }}
                     className="mx-auto block"
                   >
@@ -1308,7 +1119,7 @@ export default function MatCustomizer() {
                           offsetX={g.width/2} offsetY={g.height/2}
                           fontFamily={engravingFonts[item.font]} fontSize={g.fontSize} lineHeight={1.35}
                           fill={engravingColor} align="center" verticalAlign="middle" wrap="none"
-                          draggable onClick={() => setSelectedTextId(item.id)} onTap={() => setSelectedTextId(item.id)}
+                          draggable onClick={()=>selectElement(item.id)} onTap={()=>selectElement(item.id)}
                           dragBoundFunc={pos => ({
                             x: Math.max(matX+g.minX, Math.min(matX+g.minX+g.travelX,pos.x)),
                             y: Math.max(matY+g.minY, Math.min(matY+g.minY+g.travelY,pos.y)),
@@ -1320,53 +1131,23 @@ export default function MatCustomizer() {
                           })}
                         />;
                       })}
-                      {logos.map((logo) => (
-                        <LogoImage
-                          key={logo.id}
-                          logo={logo}
-                          matWidth={matWidth}
-                          matHeight={matHeight}
-                          matX={matX}
-                          matY={matY}
-                          tintColor={finish.type === "solid" ? engravingColor : null}
-                          selected={logo.id === selectedLogoId}
-                          onSelect={() => setSelectedLogoId(logo.id)}
-                          onChange={updateLogo}
-                        />
-                      ))}
+                      {logos.map(logo=><LogoImage key={logo.id} logo={logo}
+                        layout={logoLayout(logo,shape,matDimensions.width,matDimensions.height)}
+                        matWidth={matWidth} matHeight={matHeight} matX={matX} matY={matY}
+                        tintColor={engravingColor} onSelect={()=>selectElement(logo.id)} onMove={(x,y)=>moveElement(logo.id,x,y)}/>)}
                     </Layer>
                   </Stage>
                 </div>
                 </div>
               </div>
 
-              {viewMode === "editor" && <p className="mt-2 text-xs text-gray-500">Arrastra los textos o logos para ubicarlos con precisión. Cambia a Vista 3D para inspeccionar el acabado.</p>}
-              {selectedLogo && viewMode === "editor" && (
-                <div className="mt-2 rounded-xl border border-brand-line bg-white p-3 sm:mt-3" aria-label="Ajustar logo seleccionado">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-brand-ink">Ajusta tu logo</span>
-                    <button type="button" onClick={removeSelectedLogo} className="min-h-10 px-2 text-xs font-semibold text-red-700">Eliminar</button>
-                  </div>
-                  <div className="mt-2 grid gap-3 sm:grid-cols-2 sm:items-center">
-                    <label className="block min-w-0">
-                      <span className="flex justify-between text-xs font-medium text-gray-700"><span>Tamaño</span><span>{selectedLogo.widthPercent}%</span></span>
-                      <input type="range" min="5" max="100" step="1" value={selectedLogo.widthPercent}
-                        aria-label="Tamaño del logo"
-                        onChange={e=>updateLogo({...selectedLogo,widthPercent:Number(e.target.value)})}
-                        className="mt-1 min-h-10 w-full accent-brand-wine"/>
-                    </label>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-gray-700">Girar · {selectedLogo.rotation}°</span>
-                      <div className="flex items-center gap-2">
-                        <button type="button" aria-label="Girar 45 grados a la izquierda" onClick={()=>updateLogo({...selectedLogo,rotation:(selectedLogo.rotation+315)%360})} className="min-h-11 min-w-11 rounded-xl border border-brand-line bg-white text-lg">↶</button>
-                        <button type="button" aria-label="Girar 45 grados a la derecha" onClick={()=>updateLogo({...selectedLogo,rotation:(selectedLogo.rotation+45)%360})} className="min-h-11 min-w-11 rounded-xl border border-brand-line bg-white text-lg">↷</button>
-                      </div>
-                    </div>
-                  </div>
-                  <p className="mt-1 text-xs text-gray-500">Arrastra el logo sobre el tapete para colocarlo.</p>
+              {viewMode==="fallback" && <>
+                <div className="my-2 rounded-xl bg-[#262321] p-3 text-white">
+                  <p className="mb-3 text-xs text-white/70">Vista de respaldo para dispositivos sin 3D. Puedes ajustar tu diseño aquí.</p>
+                  {editor}
                 </div>
-              )}
-
+                <button type="button" onClick={()=>setViewMode("studio")} className="mm-button-outline min-h-11 w-full text-sm">Reintentar vista 3D</button>
+              </>}
               <div className="mt-2 hidden grid-cols-2 gap-2 sm:mt-5 sm:gap-3 lg:grid">
                 <button
                   onClick={downloadPNG}

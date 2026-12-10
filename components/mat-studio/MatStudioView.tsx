@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject, type ReactNode } from "react";
 import type Konva from "konva";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { Box, Focus, RotateCcw, RotateCw, Scan, Minus, Plus, Move, Maximize2, Minimize2, Sun, Lamp, Moon, ScrollText } from "lucide-react";
-import type { MatShape, MatFinish } from "../../lib/mat-config";
+import { Box, Focus, RotateCcw, RotateCw, Scan, Minus, Plus, Move, Maximize2, Minimize2, Sun, Lamp, Moon, ScrollText, Pencil, Check } from "lucide-react";
+import { MAT_DIMENSIONS, type MatShape, type MatFinish } from "../../lib/mat-config";
+import { elementCorners, hitElement, type StudioElement } from "./design-layout";
 import { createStudioEnvironment, lights, prepareRoll, deformRoll, makeShadow, type LightPreset, type RollModel } from "./studio-rendering";
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -16,7 +17,13 @@ type Props = {
   finish: MatFinish;
   stageRef: RefObject<Konva.Stage | null>;
   rect: Rect;
-  onEdit: () => void;
+  editing: boolean;
+  editor:ReactNode;
+  elements:StudioElement[];
+  selectedId:string|null;
+  onSelect:(id:string)=>void;
+  onMove:(id:string,x:number,y:number)=>void;
+  onEditingChange:(editing:boolean)=>void;
   onFallback: () => void;
 };
 type Runtime = {
@@ -40,6 +47,7 @@ type Runtime = {
   setModel: (model: THREE.Object3D) => void;
   setLighting: (preset: LightPreset) => void;
   roll: (rolled: boolean) => void;
+  setEditing:(editing:boolean)=>void;
 };
 const positions: Record<CameraView, { position: [number, number, number]; target: [number, number, number]; zoom: number }> = {
   studio: { position: [1.3, 1.88, 2.1], target: [-.06, .075, .09], zoom: 1.10 },
@@ -59,9 +67,11 @@ function disposeObject(object: THREE.Object3D, disposeMaterials = true) {
   });
 }
 
-export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, onFallback }: Props) {
+export default function MatStudioView({ shape, finish, stageRef, rect, editing, editor, elements, selectedId, onSelect, onMove, onEditingChange, onFallback }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const editState=useRef({editing,elements,selectedId,onSelect,onMove,shape});
+  editState.current={editing,elements,selectedId,onSelect,onMove,shape};
   const expandButton = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
@@ -74,7 +84,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
         event.preventDefault();
         setExpanded(false);
       } else if (event.key === "Tab") {
-        const buttons = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+        const buttons = Array.from(panel.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary") ?? []).filter(el=>el.getClientRects().length>0);
         const first = buttons[0], last = buttons[buttons.length-1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -193,6 +203,12 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
     const product = new THREE.Group();
     product.position.y = .065;
     scene.add(product);
+    const outlineGeometry=new THREE.BufferGeometry();
+    outlineGeometry.setAttribute("position",new THREE.BufferAttribute(new Float32Array(12),3).setUsage(THREE.DynamicDrawUsage));
+    const outline=new THREE.LineLoop(outlineGeometry,new THREE.LineBasicMaterial({color:"#ffdcac",transparent:true,opacity:1,depthTest:false}));
+    const corners=new THREE.Points(outlineGeometry,new THREE.PointsMaterial({color:"#fff6e8",size:7,sizeAttenuation:false,depthTest:false}));
+    outline.frustumCulled=corners.frustumCulled=false;outline.renderOrder=100;corners.renderOrder=101;
+    outline.visible=corners.visible=false;scene.add(outline,corners);
     const printCanvas = document.createElement("canvas");
     printCanvas.width = 768;
     printCanvas.height = 2048;
@@ -258,6 +274,79 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
     };
     let transition: { position: THREE.Vector3; target: THREE.Vector3; zoom: number; start: number; fromPosition: THREE.Vector3; fromTarget: THREE.Vector3; fromZoom: number } | null = null;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const raycaster=new THREE.Raycaster();
+    const plane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
+    const canvas=renderer.domElement;
+    let dragging:{pointer:number;id:string;offsetX:number;offsetY:number}|null=null;
+    let moveFrame=0;
+    let pendingMove:{id:string;x:number;y:number}|null=null;
+    const coords=(event:PointerEvent)=>{
+      const bounds=canvas.getBoundingClientRect();
+      if(!bounds.width||!bounds.height)return null;
+      raycaster.setFromCamera(new THREE.Vector2((event.clientX-bounds.left)/bounds.width*2-1,1-(event.clientY-bounds.top)/bounds.height*2),camera);
+      product.updateWorldMatrix(true,false);
+      const top=product.localToWorld(new THREE.Vector3(0,.005,0));
+      plane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0,1,0),top);
+      const result=raycaster.ray.intersectPlane(plane,new THREE.Vector3());
+      if(!result)return null;
+      product.worldToLocal(result);
+      const dim=MAT_DIMENSIONS[editState.current.shape];
+      return {x:result.x/(dim.width/100)+.5,y:result.z/(dim.height/100)+.5};
+    };
+    const flushMove=()=>{
+      if(pendingMove){const {id,x,y}=pendingMove;pendingMove=null;editState.current.onMove(id,x,y);}
+    };
+    const queueMove=(id:string,x:number,y:number)=>{
+      pendingMove={id,x,y};
+      if(!moveFrame)moveFrame=requestAnimationFrame(()=>{moveFrame=0;flushMove();});
+    };
+    const down=(event:PointerEvent)=>{
+      if(!editState.current.editing || !model || rollAmount>.001 || transition || rollTransition || swapStart || dragging || event.button!==0)return;
+      const uv=coords(event);
+      if(!uv||uv.x<0||uv.x>1||uv.y<0||uv.y>1)return;
+      const {elements,selectedId,onSelect,shape}=editState.current;
+      const dim=MAT_DIMENSIONS[shape];
+      const selected=elements.find(e=>e.id===selectedId);
+      const hit=[...elements].reverse().find(e=>hitElement(e,uv.x,uv.y,dim.width,dim.height,1.8));
+      const target=hit??selected;
+      if(!target)return;
+      event.preventDefault();event.stopImmediatePropagation();
+      if(hit)onSelect(hit.id);
+      dragging={pointer:event.pointerId,id:target.id,offsetX:hit?uv.x-target.x:0,offsetY:hit?uv.y-target.y:0};
+      canvas.setPointerCapture(event.pointerId);
+      if(!hit)queueMove(target.id,uv.x,uv.y);
+    };
+    const move=(event:PointerEvent)=>{
+      if(!dragging||dragging.pointer!==event.pointerId)return;
+      event.preventDefault();event.stopImmediatePropagation();
+      const uv=coords(event);
+      if(uv)queueMove(dragging.id,uv.x-dragging.offsetX,uv.y-dragging.offsetY);
+    };
+    const up=(event:PointerEvent)=>{
+      if(!dragging||dragging.pointer!==event.pointerId)return;
+      event.preventDefault();event.stopImmediatePropagation();
+      cancelAnimationFrame(moveFrame);moveFrame=0;flushMove();
+      if(canvas.hasPointerCapture(event.pointerId))canvas.releasePointerCapture(event.pointerId);
+      dragging=null;
+    };
+    canvas.addEventListener("pointerdown",down,true);
+    canvas.addEventListener("pointermove",move,true);
+    canvas.addEventListener("pointerup",up,true);
+    canvas.addEventListener("pointercancel",up,true);
+    const syncOutline=()=>{
+      const state=editState.current;
+      const element=state.elements.find(e=>e.id===state.selectedId);
+      outline.visible=corners.visible=!!(state.editing&&element&&model&&rollAmount<.001);
+      if(!outline.visible||!element)return;
+      const dim=MAT_DIMENSIONS[state.shape];
+      product.updateWorldMatrix(true,false);
+      const attribute=outlineGeometry.getAttribute("position") as THREE.BufferAttribute;
+      elementCorners(element,dim.width,dim.height).forEach((p,i)=>{
+        const world=product.localToWorld(new THREE.Vector3((p.x-.5)*dim.width/100,.006,(p.y-.5)*dim.height/100));
+        attribute.setXYZ(i,world.x,world.y,world.z);
+      });
+      attribute.needsUpdate=true;
+    };
     const render = () => {
       if (raf || stopped || !visible || !hasSize) return;
       raf = requestAnimationFrame(now => {
@@ -293,6 +382,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
           product.scale.setScalar(.965+.035*(1-Math.pow(1-t,3)));
           if(t>=1)swapStart=0;
         }
+        syncOutline();
         controls.update();
         renderer.render(scene,camera);
         if (transition || rollTransition || lightTransition || swapStart) render();
@@ -330,7 +420,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
       scene,renderer,camera,controls,product,print,printCanvas,roughnessCanvas,roughness,surface,edge,rubber,rubberEdge,render,
       setModel: object => {
         model=prepareRoll(object);
-        if(!didIntroduce && !reducedMotion) {
+        if(!didIntroduce && !reducedMotion && !editState.current.editing) {
           // Short, one-time product reveal on opening the studio; no autoplay
           // loop, and users with reduced motion see the final flat mat directly.
           rollAmount=.66;
@@ -341,6 +431,14 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
         if(!reducedMotion)swapStart=performance.now();
         render();
       },
+      setEditing: value=>{
+        controls.enabled=!value;
+        if(!value&&dragging){
+          if(canvas.hasPointerCapture(dragging.pointer))canvas.releasePointerCapture(dragging.pointer);
+          dragging=null;cancelAnimationFrame(moveFrame);moveFrame=0;pendingMove=null;
+        }
+        render();
+      },
       setLighting: preset => {
         const to=lights[preset];
         if(reducedMotion){applyLight(to,to,1);activeLight=to;lightTransition=null;}
@@ -349,7 +447,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
       },
       roll: value => {
         const to=value ? .84 : 0;
-        if(reducedMotion){rollAmount=to;rollTransition=null;}
+        if(reducedMotion||Math.abs(rollAmount-to)<.0001){rollAmount=to;rollTransition=null;}
         else rollTransition={from:rollAmount,to,start:performance.now()};
         render();
       },
@@ -383,7 +481,10 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
     resize();
     setReady(true);
     return () => {
-      disposed=true; stopped=true; cancelAnimationFrame(raf);
+      disposed=true; stopped=true; cancelAnimationFrame(raf);cancelAnimationFrame(moveFrame);
+      canvas.removeEventListener("pointerdown",down,true);canvas.removeEventListener("pointermove",move,true);
+      canvas.removeEventListener("pointerup",up,true);canvas.removeEventListener("pointercancel",up,true);
+      scene.remove(outline,corners);outlineGeometry.dispose();outline.material.dispose();corners.material.dispose();
       resizeObserver.disconnect(); visibilityObserver.disconnect();
       controls.removeEventListener("change",render);
       controls.removeEventListener("start",cancelTransition);
@@ -399,6 +500,20 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
       runtime.current=null;
     };
   }, []);
+
+  const wasEditing=useRef(false);
+  useEffect(()=>{
+    const r=runtime.current;
+    if(!ready||!r)return;
+    r.setEditing(editing);
+    if(editing){
+      setRolled(false);r.roll(false);setCurrentView("top");r.view("top");
+    }else if(wasEditing.current){
+      setCurrentView("studio");r.view("studio");
+    }
+    wasEditing.current=editing;
+  },[ready,editing]);
+  useEffect(()=>{runtime.current?.render();},[elements,selectedId,editing]);
 
   // Each shape is authored and exported by Blender, with separate material surfaces.
   useEffect(() => {
@@ -450,7 +565,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
         if(finish.type==="texture" && (!pattern || (pattern instanceof HTMLImageElement &&
           (!pattern.complete || !pattern.naturalWidth || new URL(pattern.src,location.href).pathname!==new URL(finish.value,location.href).pathname)))) return;
         const c=r.printCanvas;
-        const cw=window.devicePixelRatio>=2?1024:768, ch=Math.round(cw*height/width);
+        const cw=window.innerWidth>=1024&&window.devicePixelRatio>=2?1024:768, ch=Math.round(cw*height/width);
         const key=finish.type+":"+finish.value;
         const changed=paintedFinish.current!==null && paintedFinish.current!==key;
         const previous=changed&&!reduce?document.createElement("canvas"):null;
@@ -536,8 +651,8 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
   ];
   const buttonClass="flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-white/15 bg-black/15 text-white transition hover:bg-white/15 focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-40";
   return (
-    <div ref={panel} role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined} aria-label={expanded ? "Mat Studio 3D · modo inmersivo" : undefined} className={`overflow-hidden bg-[#262321] text-white ${expanded ? "fixed inset-0 z-[120] flex flex-col rounded-none" : "rounded-2xl"}`}>
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+    <div ref={panel} role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined} aria-label={expanded ? "Mat Studio 3D · modo inmersivo" : undefined} className={`overflow-hidden bg-[#262321] text-white ${expanded ? "fixed inset-0 z-[120] flex flex-col rounded-none" + (editing ? " lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:grid-rows-[auto_minmax(0,1fr)]" : "") : "rounded-2xl"}`}>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-3 lg:col-span-2">
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-[.26em] text-[#d8b7a6]">Melocotón Move</p>
           <p className="text-sm font-semibold tracking-wide">MAT STUDIO <span className="font-normal text-white/50">/ Atelier</span></p>
@@ -560,11 +675,17 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
         {status==="ready" && <div className="absolute bottom-3 right-3 flex flex-col gap-1.5">
           <button type="button" className={buttonClass} aria-label="Acercar vista 3D" onClick={()=>runtime.current?.zoom(1.18)}><Plus size={17}/></button>
           <button type="button" className={buttonClass} aria-label="Alejar vista 3D" onClick={()=>runtime.current?.zoom(1/1.18)}><Minus size={17}/></button>
-          <button type="button" className={buttonClass} aria-label="Restablecer cámara" onClick={()=>choose("studio")}><RotateCcw size={16}/></button>
+          <button type="button" className={buttonClass} aria-label="Restablecer cámara" onClick={()=>choose(editing?"top":"studio")}><RotateCcw size={16}/></button>
         </div>}
-        {status==="ready" && <p className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-1.5 text-[10px] text-white/80"><Move size={13}/> Arrastra para girar</p>}
+        {status==="ready" && <p className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-1.5 text-[10px] text-white/80"><Move size={13}/> {editing?"Toca o arrastra el grabado":"Arrastra para girar"}</p>}
       </div>
-      <div className="shrink-0 space-y-2 border-t border-white/10 p-3 pb-[max(.75rem,env(safe-area-inset-bottom))] sm:p-4">
+      {editing ? <div className={`shrink-0 border-t border-white/10 p-3 sm:p-4 ${expanded?"max-h-[48dvh] overflow-y-auto lg:max-h-none lg:border-l lg:border-t-0":""}`}>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div><p className="text-sm font-semibold">Personaliza tu mat</p><p className="text-[11px] text-white/60">Coloca tus elementos directamente en 3D.</p></div>
+          <button type="button" onClick={()=>onEditingChange(false)} className="flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-[#d8b7a6] px-3 text-xs font-bold text-[#262321]"><Check size={15}/> Listo</button>
+        </div>
+        {editor}
+      </div> :       <div className="shrink-0 space-y-2 border-t border-white/10 p-3 pb-[max(.75rem,env(safe-area-inset-bottom))] sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[10px] font-semibold uppercase tracking-[.17em] text-[#dfc8b9]">Iluminación</p>
           <div role="group" aria-label="Iluminación del estudio" className="flex items-center gap-1">
@@ -578,10 +699,10 @@ export default function MatStudioView({ shape, finish, stageRef, rect, onEdit, o
           <button type="button" disabled={status!=="ready"} className={buttonClass} aria-label="Girar vista a la izquierda" onClick={()=>runtime.current?.rotate(-Math.PI/6)}><RotateCcw size={15}/></button>
           <button type="button" disabled={status!=="ready"} className={buttonClass} aria-label="Girar vista a la derecha" onClick={()=>runtime.current?.rotate(Math.PI/6)}><RotateCw size={15}/></button>
           <button type="button" disabled={status!=="ready"} aria-pressed={rolled} onClick={toggleRoll} className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#d8b7a6]/40 bg-[#d8b7a6]/10 px-2 text-xs font-semibold text-[#f2d7c7] transition hover:bg-[#d8b7a6]/20 disabled:opacity-40"><ScrollText size={15}/>{rolled?"Extender":"Enrollar"}</button>
-          <button type="button" onClick={onEdit} className="min-h-11 flex-1 rounded-lg bg-white/10 px-2 text-xs font-semibold text-white transition hover:bg-white/20">Editar grabado</button>
+          <button type="button" onClick={()=>onEditingChange(true)} className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#d8b7a6] px-2 text-xs font-semibold text-[#262321] transition hover:bg-[#e9cbb9]"><Pencil size={15}/> Personalizar</button>
         </div>
         <p className="text-[10px] leading-relaxed text-white/50">Modelo a escala real · Materiales y grabado ilustrativos. La iluminación puede variar el color percibido.</p>
-      </div>
+      </div>}
     </div>
   );
 }
