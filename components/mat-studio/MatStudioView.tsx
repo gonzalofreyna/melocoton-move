@@ -257,6 +257,22 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       specularIntensity:.42,
     });
     const edge = new THREE.MeshStandardMaterial({ color:"#741D32", roughness:.73, normalScale:new THREE.Vector2(.3,.3) });
+    // Catalog swatches are display-referred sRGB. Keep the PU close to that
+    // reference while retaining restrained, neutral physical shading.
+    // The canvas texture is already decoded to linear RGB by Three.js.
+    for (const material of [surface, edge]) {
+      material.toneMapped = false;
+      material.onBeforeCompile = shader => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <opaque_fragment>",
+          `float catalogLuma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          float litLuma = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
+          float shade = clamp(litLuma / max(catalogLuma, 0.015), 0.65, 1.35);
+          outgoingLight = diffuseColor.rgb * mix(1.0, shade, 0.35);
+          #include <opaque_fragment>`
+        );
+      };
+    }
     const rubber = new THREE.MeshStandardMaterial({ color:"#2c2b2a", roughness:.84, normalScale:new THREE.Vector2(.90,.90) });
     const rubberEdge = new THREE.MeshStandardMaterial({color:"#211e1c",roughness:.81});
     let disposed=false;
