@@ -635,132 +635,40 @@ export default function MatCustomizer() {
     <button type="button" onClick={downloadPNG} className="min-h-11 rounded-lg border border-white/20 bg-white/5 px-2 text-xs font-semibold hover:bg-white/10">Descargar imagen</button>
     <button type="button" onClick={downloadPDF} className="min-h-11 rounded-lg border border-white/20 bg-white/5 px-2 text-xs font-semibold hover:bg-white/10">Descargar PDF</button>
   </div>;
+  const orderAction=<button type="button" onClick={handleBuyNow} disabled={checkoutLoading} aria-busy={checkoutLoading}
+    className="flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-[#d8b7a6] px-4 text-xs font-bold text-[#262321] hover:bg-[#e9cbb9] disabled:opacity-60">
+    {checkoutLoading?"Preparando…":"Comprar ahora"}
+  </button>;
   const orderPanel=(
-            <div id="mat-checkout" className="rounded-xl bg-white p-3 text-gray-900">
-              <h2 className="mb-3 text-base font-semibold text-gray-900 sm:mb-4 sm:text-lg">
-                Comprar tu tapete
-              </h2>
-
-              <div className="mb-4 flex items-center justify-between gap-3 sm:mb-5">
-                <div>
-                  <p className="hidden text-xs text-gray-500 sm:block sm:text-sm">Precio por mat</p>
-                  <p className="text-lg font-bold text-gray-900 sm:text-2xl">
-                    {formatMoney(MAT_PRICE)}
-                  </p>
-                </div>
-
-                <div className="flex shrink-0 items-center overflow-hidden rounded-xl border border-gray-300 bg-white sm:rounded-2xl">
-                  <button
-                    type="button"
-                    onClick={() => updateMatQuantity(safeQuantity - 1)}
-                    className="h-12 w-11 text-xl font-bold text-gray-700 hover:bg-gray-100"
-                    aria-label="Disminuir cantidad" disabled={safeQuantity <= 1}
-                  >
-                    −
-                  </button>
-
-                  <input
-                    type="number"
-                    min={1}
-                    max={99}
-                    value={safeQuantity}
-                    aria-label="Cantidad de tapetes"
-                    onChange={(e) => updateMatQuantity(Number(e.target.value))}
-                    className="h-12 w-12 border-x border-gray-200 text-center font-semibold outline-none sm:w-16"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => updateMatQuantity(safeQuantity + 1)}
-                    className="h-12 w-11 text-xl font-bold text-gray-700 hover:bg-gray-100 disabled:opacity-40"
-                    aria-label="Aumentar cantidad"
-                    disabled={safeQuantity >= 99}
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-
-              <div className="mb-3">
-                <p className="mb-2 text-sm font-semibold text-gray-900">Promociones disponibles</p>
-                {safeQuantity < 5 && (
-                  <div className="mb-3 rounded-xl border border-brand-line bg-brand-sand p-3">
-                    <p className="text-sm font-semibold text-brand-ink">10% de descuento aplicado</p>
-                    <p className="mt-1 text-xs text-gray-600">Tu beneficio al comprar de 1 a 4 mats.</p>
-                  </div>
-                )}
-                <p className="mb-2 text-xs text-gray-600">
-                  {safeQuantity < 5
-                    ? `Agrega ${5 - safeQuantity} ${5 - safeQuantity === 1 ? "mat" : "mats"} más para desbloquear beneficios por volumen.`
-                    : "Elige el beneficio que prefieras para tu compra."}
-                </p>
-                <div role="radiogroup" aria-label="Modalidad de promoción" className="grid grid-cols-2 gap-2">
-                  <button type="button" role="radio" aria-checked={safeQuantity >= 5 && promotionMode === "msi15"}
-                    disabled={safeQuantity < 5} onClick={() => setPromotionMode("msi15")}
-                    className={`min-h-20 rounded-xl border p-3 text-left text-xs transition sm:text-sm disabled:cursor-not-allowed ${safeQuantity < 5 ? "border-gray-200 bg-gray-50 text-gray-500" : promotionMode === "msi15" ? "border-brand-wine bg-brand-sand font-semibold ring-1 ring-brand-wine" : "border-gray-200 bg-white"}`}>
-                    <span className="block font-semibold">15% OFF + 3 MSI</span>
-                    <span className="mt-2 block text-base font-bold text-brand-ink">{formatMoney(Math.round(MAT_PRICE * 0.85 * 100) / 100)} <span className="text-[11px] font-normal text-gray-600">/ mat</span></span>
-                    <span className="block text-xs text-gray-500 line-through">{formatMoney(MAT_PRICE)}</span>
-                    <span className="mt-1 block text-[11px] font-normal">MSI sujetos a elegibilidad</span>
-                    {safeQuantity < 5 && <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold">Disponible a partir de 5 mats</span>}
-                  </button>
-                  <button type="button" role="radio" aria-checked={safeQuantity >= 5 && promotionMode === "volume20"}
-                    disabled={safeQuantity < 5} onClick={() => setPromotionMode("volume20")}
-                    className={`min-h-20 rounded-xl border p-3 text-left text-xs transition sm:text-sm disabled:cursor-not-allowed ${safeQuantity < 5 ? "border-gray-200 bg-gray-50 text-gray-500" : promotionMode === "volume20" ? "border-brand-wine bg-brand-sand font-semibold ring-1 ring-brand-wine" : "border-gray-200 bg-white"}`}>
-                    <span className="block font-semibold">20% OFF · Contado</span>
-                    <span className="mt-2 block text-base font-bold text-brand-ink">{formatMoney(Math.round(MAT_PRICE * 0.80 * 100) / 100)} <span className="text-[11px] font-normal text-gray-600">/ mat</span></span>
-                    <span className="block text-xs text-gray-500 line-through">{formatMoney(MAT_PRICE)}</span>
-                    
-                    {safeQuantity < 5 && <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold">Disponible a partir de 5 mats</span>}
-                  </button>
-                </div>
-              </div>
-
-              <div aria-live="polite" className="rounded-xl bg-brand-sand p-3 sm:rounded-2xl sm:p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs text-gray-600">Total de mats</p>
-                    <p className="text-2xl font-bold text-brand-ink">{formatMoney(estimatedTotal)}</p>
-                  </div>
-                  <span className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-brand-ink">
-                    {safeQuantity < 5 ? "10% OFF" : promotionMode === "msi15" ? "15% + 3 MSI" : "20% OFF"}
-                  </span>
-                </div>
-                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600">
-                  <span>{safeQuantity} {safeQuantity === 1 ? "mat" : "mats"}</span>
-                  {promotionMode === "volume20" && safeQuantity >= 5 && <span>20% de descuento en todos tus tapetes</span>}
-                  {savings > 0 && <span className="font-semibold text-green-700">Ahorras {formatMoney(savings)}</span>}
-                </div>
-              </div>
-
-              <div className="mt-4 rounded-xl border border-brand-line bg-white px-4 py-3 text-left text-sm leading-6 text-brand-ink" aria-label="Condiciones de entrega y envío">
-                <p><strong>Entrega estimada:</strong> 45 días hábiles.</p>
-                <p><strong>Envío:</strong> gratis, incluido en el precio.</p>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleBuyNow}
-                disabled={checkoutLoading}
-                aria-busy={checkoutLoading}
-                className="mm-button mt-3 flex min-h-14 w-full items-center justify-center px-4 py-3 text-center text-base font-bold disabled:cursor-wait disabled:opacity-60"
-              >
-                {checkoutLoading ? "Preparando tu compra…" : "Comprar ahora"}
-              </button>
-              <button
-                type="button"
-                onClick={handleWhatsAppOrder}
-                className="mm-button-outline mt-2 flex min-h-14 w-full items-center justify-center px-4 py-3 text-center text-base font-bold"
-              >
-                Consultar por WhatsApp
-              </button>
-              {checkoutError && (
-                <div role="alert" className="mt-3 rounded-xl border border-brand-line bg-brand-sand p-4 text-left text-sm leading-6 text-brand-ink">
-                  {checkoutError}
-                </div>
-              )}
-
-            </div>
+    <div id="mat-checkout" className="space-y-2 text-white">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0"><h3 className="text-sm font-semibold">Cantidad de mats</h3><p className="text-[11px] text-white/60">{formatMoney(MAT_PRICE)} / mat antes de promoción</p></div>
+        <div className="flex shrink-0 items-center overflow-hidden rounded-lg border border-white/20 bg-white/5">
+          <button type="button" aria-label="Disminuir cantidad" disabled={safeQuantity<=1} onClick={()=>updateMatQuantity(safeQuantity-1)} className="min-h-11 w-10 text-lg disabled:opacity-35">−</button>
+          <input type="number" min={1} max={99} value={safeQuantity} aria-label="Cantidad de tapetes" onChange={e=>updateMatQuantity(Number(e.target.value))} className="h-11 w-11 border-x border-white/15 bg-transparent text-center text-sm font-bold"/>
+          <button type="button" aria-label="Aumentar cantidad" disabled={safeQuantity>=99} onClick={()=>updateMatQuantity(safeQuantity+1)} className="min-h-11 w-10 text-lg disabled:opacity-35">+</button>
+        </div>
+      </div>
+      {safeQuantity<5?<div className="rounded-lg border border-[#d8b7a6]/30 bg-[#d8b7a6]/10 px-3 py-2">
+        <div className="flex items-center justify-between gap-2"><span className="text-xs font-bold text-[#f2d7c7]">10% de descuento aplicado</span><span className="text-xs font-semibold">{formatMoney(discountedUnitPrice)}/mat</span></div>
+        <details className="mt-1 text-[11px] text-white/65"><summary className="cursor-pointer py-1">Desde 5 mats: hasta 20% OFF</summary><p className="pb-1">15% OFF + 3 MSI sujetos a elegibilidad, o 20% OFF de contado.</p></details>
+      </div>:<div>
+        <p className="mb-1 text-[11px] font-semibold text-white/70">Elige tu promoción</p>
+        <div role="radiogroup" aria-label="Modalidad de promoción" className="grid grid-cols-2 gap-1.5">
+          {([{id:"msi15",label:"15% OFF + 3 MSI",price:MAT_PRICE*.85},{id:"volume20",label:"20% OFF · Contado",price:MAT_PRICE*.8}] as const).map(p=>
+            <button key={p.id} type="button" role="radio" aria-checked={promotionMode===p.id} onClick={()=>setPromotionMode(p.id)}
+              className={`min-h-12 rounded-lg border px-2 py-2 text-left transition ${promotionMode===p.id?"border-[#d8b7a6] bg-[#d8b7a6]/15 text-[#f2d7c7]":"border-white/15 bg-white/5 text-white/75"}`}>
+              <span className="block text-[11px] font-semibold">{p.label}</span><span className="block text-xs font-bold">{formatMoney(Math.round(p.price*100)/100)}/mat</span>
+            </button>)}
+        </div>
+        <p className="mt-1 text-[10px] text-white/55">MSI sujetos a elegibilidad.</p>
+      </div>}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-white/65">
+        <span className="font-semibold text-[#f2d7c7]">Ahorras {formatMoney(savings)}</span><span>Envío gratis · 45 días hábiles</span>
+      </div>
+      <button type="button" onClick={handleWhatsAppOrder} className="min-h-10 w-full rounded-lg border border-white/20 bg-white/5 px-2 text-xs font-semibold hover:bg-white/10">Consultar por WhatsApp</button>
+      {checkoutError&&<div role="alert" className="rounded-lg border border-[#d8b7a6]/40 p-2 text-xs text-[#f2d7c7]">{checkoutError}</div>}
+    </div>
   );
 
   return (
@@ -770,7 +678,7 @@ export default function MatCustomizer() {
           {viewMode === "studio" && <MatStudioView shape={shape} finish={finish} stageRef={stageRef} rect={{x:matX,y:matY,width:matWidth,height:matHeight}}
             editing={designOpen} editor={editor} elements={elements} selectedId={selectedId||null}
             onSelect={selectElement} onMove={moveElement} onEditingChange={setDesignOpen} onFallback={showFallback}
-            shapePicker={shapePicker} finishPicker={finishPicker} orderPanel={orderPanel} downloads={downloads}
+            shapePicker={shapePicker} finishPicker={finishPicker} orderPanel={orderPanel} orderAction={orderAction} downloads={downloads}
             orderTotal={formatMoney(estimatedTotal)} quantity={safeQuantity}/>}
                 <div
                   aria-hidden={viewMode !== "fallback"}
@@ -852,7 +760,7 @@ export default function MatCustomizer() {
                 </div>
           {viewMode==="fallback" && <div className="space-y-4 rounded-xl bg-[#262321] p-4 text-white">
             <p className="text-xs text-white/70">Vista de respaldo para dispositivos sin 3D.</p>
-            {shapePicker}{finishPicker}{editor}{downloads}{orderPanel}
+            {shapePicker}{finishPicker}{editor}{downloads}{orderPanel}<div className="flex items-center justify-between gap-2"><strong>{formatMoney(estimatedTotal)}</strong>{orderAction}</div>
             <button type="button" onClick={()=>{setDesignOpen(false);setViewMode("studio");}} className="min-h-11 w-full rounded-lg border border-white/20 text-sm font-semibold">Reintentar vista 3D</button>
           </div>}
         </div>

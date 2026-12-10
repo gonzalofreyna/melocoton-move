@@ -81,6 +81,7 @@ export function prepareRoll(model: THREE.Object3D): RollModel {
 export function deformRoll(model: RollModel, amount: number) {
   if (Math.abs(model.last-amount)<1e-5) return;
   model.last=amount;
+  if(amount<-.0001){deformFold(model,-amount);return;}
   const wound=model.length*amount;
   const start=model.length/2-wound;
   const k=.0055/(2*Math.PI);
@@ -110,6 +111,79 @@ export function deformRoll(model: RollModel, amount: number) {
     positions.needsUpdate=true;
     normals.needsUpdate=true;
   }
+}
+
+/** A single relaxed 172° fold exposes the actual underside without swapping
+ * the model or its artwork. The neutral axis keeps all 5 mm of the laminate.
+ * Arc length stays constant as the bend opens and closes. */
+function deformFold(model:RollModel, progress:number){
+  const start=model.length/2-.69, arcLength=.46;
+  const turn=Math.PI*.96*progress, radius=arcLength/Math.max(turn,1e-6);
+  for(const {mesh,position,normal} of model.meshes){
+    const positions=mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const normals=mesh.geometry.getAttribute("normal") as THREE.BufferAttribute;
+    for(let i=0;i<positions.count;i++){
+      const j=i*3,x=position[j],y=position[j+1],z=position[j+2],s=z-start;
+      if(s<=0||progress<.0001){positions.setXYZ(i,x,y,z);normals.setXYZ(i,normal[j],normal[j+1],normal[j+2]);continue;}
+      const a=Math.min(s,arcLength),tail=Math.max(0,s-arcLength),angle=a/radius;
+      const sin=Math.sin(angle),cos=Math.cos(angle),h=y-.0025;
+      positions.setXYZ(i,x,.0025+radius*(1-cos)+tail*sin+h*cos,start+radius*sin+tail*cos-h*sin);
+      normals.setXYZ(i,normal[j],normal[j+1]*cos+normal[j+2]*sin,normal[j+2]*cos-normal[j+1]*sin);
+    }
+    positions.needsUpdate=true;normals.needsUpdate=true;
+  }
+}
+
+/** Tileable herringbone relief inspired by the supplied rubber reference.
+ * Physical dimensions are set by the UV repeat, not baked into the product
+ * image. The map is synthetic rather than a scan of a real sample. */
+export function makeRubberRelief(renderer:THREE.WebGLRenderer){
+  const size=256,height=new Float32Array(size*size);
+  const fract=(x:number)=>x-Math.floor(x);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const u=x/size*12,v=y/size*16;
+    const triangle=1-Math.abs(2*fract(u)-1);
+    const phase=v+triangle*.85;
+    const ridge=Math.pow(.5+.5*Math.cos(2*Math.PI*phase),3);
+    // A narrow longitudinal break makes the raised ridges interlock.
+    const seam=.77+.23*Math.pow(Math.sin(Math.PI*fract(u)),.55);
+    height[y*size+x]=ridge*seam+Math.sin(x*.89+y*1.13)*.015;
+  }
+  const make=(normal:boolean)=>{
+    const canvas=document.createElement("canvas");canvas.width=canvas.height=size;
+    const ctx=canvas.getContext("2d")!,img=ctx.createImageData(size,size);
+    const at=(x:number,y:number)=>height[((y+size)%size)*size+((x+size)%size)];
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+      const i=(y*size+x)*4;
+      if(normal){
+        const dx=(at(x+1,y)-at(x-1,y))*2,dy=(at(x,y+1)-at(x,y-1))*2;
+        const l=Math.hypot(dx,dy,1);
+        img.data.set([Math.round(127.5*(1-dx/l)),Math.round(127.5*(1+dy/l)),Math.round(127.5*(1+1/l)),255],i);
+      }else{
+        const c=Math.round(174+height[y*size+x]*48);
+        img.data.set([c,c,c,255],i);
+      }
+    }
+    ctx.putImageData(img,0,0);
+    const tex=new THREE.CanvasTexture(canvas);tex.flipY=false;tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+    tex.repeat.set(12,32);tex.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+    if(!normal)tex.colorSpace=THREE.SRGBColorSpace;
+    return tex;
+  };
+  return {normal:make(true),albedo:make(false)};
+}
+
+/** Fine neutral grain over solid and decorative colors, before engraving. */
+export function makeSurfaceGrain(){
+  const canvas=document.createElement("canvas");canvas.width=canvas.height=128;
+  const ctx=canvas.getContext("2d")!,image=ctx.createImageData(128,128);
+  let seed=37;
+  for(let i=0;i<image.data.length;i+=4){
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    const v=72+(seed>>>24)*112/255;
+    image.data.set([v,v,v,255],i);
+  }
+  ctx.putImageData(image,0,0);return canvas;
 }
 
 export function makeShadow() {

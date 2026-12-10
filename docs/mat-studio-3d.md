@@ -115,3 +115,20 @@ replaced with the approved high-resolution patterns.
   roughness CanvasTextures maintain a fixed GPU allocation when changing
   shapes. This prevents stale colors/patterns after switching between the
   capsule and other models. The 2D export remounts its pattern image by URL.
+
+## Atelier v5 — material inspection and compact order
+
+- The existing Blender meshes retain their dimensions and UV layout. The
+  live renderer uses a softer matte PU finish, fine surface grain, darker
+  laser artwork and a tileable herringbone rubber relief/albedo. These
+  procedural material maps approximate reference photographs; they are not
+  calibrated scans of the manufactured material.
+- Detail bends the existing layered mesh smoothly to expose the black
+  underside and 5 mm edge. Caucho moves the camera closer to the grip
+  pattern. Both are live 3D views of the selected shape and finish.
+- The order inspector groups quantity, any applicable purchase options,
+  savings, delivery and WhatsApp; its persistent footer shows the total and
+  purchase button together. Switching from a folded inspection to shape,
+  finish or order returns to a full mat view. PNG/PDF remain in Vista.
+- Existing prices, promotion thresholds, ordering handlers and decorative
+  finishes are retained. Decorative pattern bitmap resolution is unchanged.
