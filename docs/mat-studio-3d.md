@@ -43,3 +43,31 @@ would improve the material match.
 - Test on real iOS/Safari and Android devices, plus a WebGL-disabled browser.
   In the latter, 2D editing remains available.
 - No price, promotion, checkout API, or production configuration changes required.
+
+## Atelier v2 — visual upgrade
+
+- Procedural HDR softbox rig (PMREM) and three interactive lighting presets:
+  Editorial, natural daylight and grazing/raking light for material inspection.
+- Perspective camera and a seamless gradient floor, with a soft contact-shadow
+  layer plus the actual dynamic shadow. No oversized platform behind the mat.
+- The regenerated, closed Blender solid has longitudinal cuts every ≤12 mm,
+  separate PU surface, PU edge, rubber bottom and rubber edge. The 5 mm total
+  thickness, catalog bounding dimensions and original print UVs are preserved.
+- Two seamless normal maps are procedurally created by the Blender/Python script
+  and packed into the editable .blend. The web viewer loads them separately
+  rather than duplicating them inside each GLB. These are approximations, not
+  scans of Melocotón's actual material.
+- Text and logos keep the authoritative Konva design; an alpha-derived
+  roughness mask approximates the more matte optical response of laser engraving.
+  Color/texture changes crossfade only once the new image has loaded.
+- The roll animation bends the actual mesh with an Archimedean spiral and
+  5.5 mm spacing between turns, preserving UVs and the laminate thickness.
+  It is an illustrative product animation, not a material stress simulation.
+  Reduced-motion users see the final state immediately.
+- First model load plays one brief unrolling reveal. Shape, camera and lighting
+  changes use short finite transitions; no perpetual animation loop.
+
+Regenerate all source assets with Blender (see stack above) and verify via
+`python scripts/validate_mat_studio_models.py`. Original finish patterns in
+`public/images/mat_textures` remain low resolution and should eventually be
+replaced with the approved high-resolution patterns.
