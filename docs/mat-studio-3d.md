@@ -132,3 +132,35 @@ replaced with the approved high-resolution patterns.
   finish or order returns to a full mat view. PNG/PDF remain in Vista.
 - Existing prices, promotion thresholds, ordering handlers and decorative
   finishes are retained. Decorative pattern bitmap resolution is unchanged.
+
+## Atelier v6 — photographic studio
+
+- Editorial now uses a warm, neutral cyclorama and a larger virtual softbox.
+  The 5 mm laminate sits immediately above the floor (no visible levitation).
+  A contour-matched ambient contact shadow follows each of the three shapes,
+  while the dynamic PCF shadow handles the actual folded/rolled model.
+- The existing neutral catalog-color correction is retained, with restrained
+  specular detail and a more neutral response while editing. PU microrelief
+  uses the existing seamless normal at a finer physical scale; the rubber
+  herringbone has subtle variation and a darker base. The dark laser artwork
+  and its roughness mask remain synchronized to Konva; no artwork is changed.
+- The optional Pilates lighting preset uses a procedural timber floor with
+  varied, staggered boards and a soft sunlight gradient. It is not a full
+  architectural room or a photographed studio.
+- Vista → Grabado focuses the macro camera on the selected artwork (or the
+  first artwork, or the center if none). Detail and Caucho retain the actual
+  3D fold. Camera transitions are interruption-safe; the roll easing is
+  smoother, and portrait framing is fitted separately for the studio and top
+  editing views.
+- Device-aware resolution and shadow budgets, cached shadow maps when only
+  the camera moves, and on-demand rendering. No new runtime dependency,
+  texture download, postprocessing pass, or change in checkout/engraving rules.
+- Physical sample calibration and approved higher-resolution decorative
+  textures are still needed for exact material/print matching.
+
+Run the rendering regression with `node scripts/test-mat-studio-rendering.cjs`.
+It checks shader injection, device budgets, contour distance, macro focus,
+full framing for narrow and wide aspect ratios, and deformation/floor
+clearance of all three actual GLB models. Continue to run
+`node scripts/test-mat-artwork-position.cjs` and
+`python scripts/validate_mat_studio_models.py`.

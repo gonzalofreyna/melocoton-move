@@ -5,13 +5,12 @@ import type Konva from "konva";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { Box, Focus, RotateCcw, RotateCw, Scan, Minus, Plus, Move, Maximize2, Minimize2, Sun, Lamp, Moon, ScrollText, Pencil, Check, Palette, Shapes, ShoppingBag, Eye, ArrowRight } from "lucide-react";
+import { Box, Focus, RotateCcw, RotateCw, Scan, Minus, Plus, Move, Maximize2, Minimize2, Sun, Lamp, Moon, ScrollText, Pencil, Check, Palette, Shapes, ShoppingBag, Eye, ArrowRight, Aperture, Layers } from "lucide-react";
 import { MAT_DIMENSIONS, type MatShape, type MatFinish } from "../../lib/mat-config";
 import { elementCorners, hitElement, type StudioElement } from "./design-layout";
-import { createStudioEnvironment, lights, prepareRoll, deformRoll, makeShadow, makeRubberRelief, makeSurfaceGrain, type LightPreset, type RollModel } from "./studio-rendering";
+import { createStudioEnvironment, createStudioFloor, applyCatalogMaterial, studioQuality, studioPose, studioFit, positions, lights, prepareRoll, deformRoll, makeShadow, makeRubberRelief, makeSurfaceGrain, type LightPreset, type RollModel, type CameraView } from "./studio-rendering";
 
 type Rect = { x: number; y: number; width: number; height: number };
-type CameraView = "studio" | "top" | "detail" | "base" | "roll";
 type Props = {
   shape: MatShape;
   finish: MatFinish;
@@ -57,14 +56,6 @@ type Runtime = {
   roll: (rolled: boolean) => void;
   setEditing:(editing:boolean)=>void;
 };
-const positions: Record<CameraView, { position: [number, number, number]; target: [number, number, number]; zoom: number }> = {
-  studio: { position: [1.3, 1.88, 2.1], target: [-.06, .075, .09], zoom: 1.10 },
-  top: { position: [0, 3.5, .002], target: [0, .05, 0], zoom: 1.05 },
-  detail: { position: [1.12, .63, .36], target: [0, .15, .22], zoom: .92 },
-  base: { position: [.43, .43, .52], target: [.07, .26, .20], zoom: 1.42 },
-  roll: { position: [1.25, .92, -1.75], target: [0, .10, -.53], zoom: 1.28 },
-};
-
 function disposeObject(object: THREE.Object3D, disposeMaterials = true) {
   object.traverse(child => {
     if (!(child instanceof THREE.Mesh)) return;
@@ -89,7 +80,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
   const selectTab=(next:StudioTab)=>{
     setTab(next);
     onEditingChange(next==="engraving");
-    if ((next==="order"||next==="shape"||next==="finish") && (currentView==="detail"||currentView==="base"||currentView==="roll")) {
+    if ((next==="order"||next==="shape"||next==="finish") && (currentView==="detail"||currentView==="base"||currentView==="surface"||currentView==="roll")) {
       setRolled(false);setCurrentView("studio");runtime.current?.view("studio");
     }
     if(panelBody.current)panelBody.current.scrollTop=0;
@@ -138,12 +129,16 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
     }
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(lights.editorial.background);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
+    const mobile=window.matchMedia("(max-width: 639px), (pointer: coarse)").matches;
+    const quality=studioQuality(mobile,window.devicePixelRatio,navigator.hardwareConcurrency||4,renderer.capabilities.maxTextureSize);
+    renderer.setPixelRatio(quality.pixelRatio);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = .98;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate=false;
+    renderer.shadowMap.needsUpdate=true;
     renderer.domElement.setAttribute("aria-label", "Tapete en 3D. Arrastra para girar y pellizca para acercar. También puedes usar los controles.");
     renderer.domElement.setAttribute("role", "img");
     renderer.domElement.style.display = "block";
@@ -181,13 +176,13 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
     const key = new THREE.DirectionalLight(lights.editorial.key, lights.editorial.keyPower);
     key.position.set(...lights.editorial.keyPosition);
     key.castShadow = true;
-    const shadowSize = window.matchMedia("(max-width: 639px)").matches ? 1024 : 2048;
+    const shadowSize = quality.shadowSize;
     key.shadow.mapSize.set(shadowSize,shadowSize);
     Object.assign(key.shadow.camera, { left: -1.7, right: 1.7, top: 1.7, bottom: -1.7, near: .1, far: 10 });
     key.shadow.camera.updateProjectionMatrix();
     key.shadow.bias = -.00006;
     key.shadow.normalBias = .00025;
-    key.shadow.radius = 4;
+    key.shadow.radius = lights.editorial.shadowRadius * shadowSize/1024;
     scene.add(key);
     const rim = new THREE.DirectionalLight(lights.editorial.rim, lights.editorial.rimPower);
     rim.position.set(...lights.editorial.rimPosition);
@@ -195,35 +190,27 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
     const fill = new THREE.DirectionalLight(lights.editorial.fill, lights.editorial.fillPower);
     fill.position.set(0, 1.4, 3);
     scene.add(fill);
-    const pool = new THREE.SpotLight("#f5e6d8", 11, 12, .78, 1, 2);
+    const pool = new THREE.SpotLight("#fff9f1", 5, 12, .87, 1, 2);
     pool.position.set(0,3.4,0);
     pool.target.position.set(0,0,0);
     scene.add(pool,pool.target);
 
-    // Seamless photo cyclorama. The floor sits close beneath the real 5 mm
-    // laminate; the subtle levitation makes its edge inspectable.
-    const floorMaterial=new THREE.MeshStandardMaterial({color:lights.editorial.floor,roughness:.92,metalness:0});
-    // A seamless dark-to-light studio sweep, without a second physical board
-    // behind the mat. The gradient is attached to the stage, not the camera.
-    floorMaterial.onBeforeCompile=shader=>{
-      shader.vertexShader="varying vec2 stageCoord;\n"+shader.vertexShader;
-      shader.vertexShader=shader.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nstageCoord = position.xy;");
-      shader.fragmentShader="varying vec2 stageCoord;\n"+shader.fragmentShader;
-      shader.fragmentShader=shader.fragmentShader.replace("#include <color_fragment>","#include <color_fragment>\nfloat vignette = exp(-dot(stageCoord, stageCoord) * 0.55);\ndiffuseColor.rgb *= mix(0.32, 1.13, vignette);");
-    };
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200),floorMaterial);
-    floor.rotation.x = -Math.PI/2;
-    floor.position.y = -.015;
-    floor.receiveShadow = true;
+    // The 5 mm laminate now rests on the studio floor; no artificial
+    // floating gap. The matching contour shadow supplies soft contact AO.
+    const {material:floorMaterial,wood:stageWood}=createStudioFloor();
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(200,200),floorMaterial);
+    floor.rotation.x=-Math.PI/2;
+    floor.position.y=-.0015;
+    floor.receiveShadow=true;
     scene.add(floor);
-    const shadowMap = makeShadow();
-    const contact = new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({map:shadowMap,transparent:true,depthWrite:false,opacity:.86}));
+    const shadowMap=makeShadow();
+    const contact=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({map:shadowMap.texture,transparent:true,depthWrite:false,opacity:.88}));
     contact.rotation.x=-Math.PI/2;
-    contact.position.set(0,-.014,0);
-    contact.scale.set(.92,2.12,1);
+    contact.position.set(0,-.0012,0);
+    contact.scale.set(.93,2.06,1);
     scene.add(contact);
-    const product = new THREE.Group();
-    product.position.y = .065;
+    const product=new THREE.Group();
+    product.position.y=.0007;
     scene.add(product);
     const outlineGeometry=new THREE.BufferGeometry();
     outlineGeometry.setAttribute("position",new THREE.BufferAttribute(new Float32Array(12),3).setUsage(THREE.DynamicDrawUsage));
@@ -235,7 +222,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
     // WebGL texture storage is allocated on first upload; changing its size
     // afterwards can silently retain the old GPU texture. UVs are normalized
     // for every shape, so keep a single atlas size throughout this session.
-    printCanvas.width = window.innerWidth>=1024&&window.devicePixelRatio>=2?1024:768;
+    printCanvas.width = quality.atlasWidth;
     printCanvas.height = Math.round(printCanvas.width*MAT_DIMENSIONS.clasico.height/MAT_DIMENSIONS.clasico.width);
     const ctx = printCanvas.getContext("2d")!;
     ctx.fillStyle = "#741D32";
@@ -253,28 +240,14 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
     roughness.anisotropy=print.anisotropy;
     const surface = new THREE.MeshPhysicalMaterial({
       map:print,roughnessMap:roughness,roughness:1,metalness:0,ior:1.46,
-      clearcoat:.012,clearcoatRoughness:.9,normalScale:new THREE.Vector2(.78,.78),
-      specularIntensity:.42,
+      clearcoat:.018,clearcoatRoughness:.88,normalScale:new THREE.Vector2(.70,.70),
+      specularIntensity:.48,
     });
     const edge = new THREE.MeshStandardMaterial({ color:"#741D32", roughness:.73, normalScale:new THREE.Vector2(.3,.3) });
-    // Catalog swatches are display-referred sRGB. Keep the PU close to that
-    // reference while retaining restrained, neutral physical shading.
-    // The canvas texture is already decoded to linear RGB by Three.js.
-    for (const material of [surface, edge]) {
-      material.toneMapped = false;
-      material.onBeforeCompile = shader => {
-        shader.fragmentShader = shader.fragmentShader.replace(
-          "#include <opaque_fragment>",
-          `float catalogLuma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-          float litLuma = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-          float shade = clamp(litLuma / max(catalogLuma, 0.015), 0.65, 1.35);
-          outgoingLight = diffuseColor.rgb * mix(1.0, shade, 0.35);
-          #include <opaque_fragment>`
-        );
-      };
-    }
-    const rubber = new THREE.MeshStandardMaterial({ color:"#2c2b2a", roughness:.84, normalScale:new THREE.Vector2(.90,.90) });
-    const rubberEdge = new THREE.MeshStandardMaterial({color:"#211e1c",roughness:.81});
+    const catalogResponse={value:.48};
+    applyCatalogMaterial([surface,edge],catalogResponse);
+    const rubber = new THREE.MeshStandardMaterial({ color:"#1e1d1c", roughness:.83, normalScale:new THREE.Vector2(.82,.82) });
+    const rubberEdge = new THREE.MeshStandardMaterial({color:"#191817",roughness:.88});
     let disposed=false;
     const loader = new THREE.TextureLoader();
     const loadNormal = (url:string, repeat:[number,number], materials:THREE.MeshStandardMaterial[]) => {
@@ -287,7 +260,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       tex.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
       return tex;
     };
-    const puNormal=loadNormal("/models/mat-studio/pu-normal.png",[8,21],[surface]);
+    const puNormal=loadNormal("/models/mat-studio/pu-normal.png",[14,37],[surface]);
     const relief=makeRubberRelief(renderer);
     rubber.normalMap=relief.normal; rubber.map=relief.albedo;
     const grain=makeSurfaceGrain();
@@ -296,7 +269,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
     let stopped = false;
     let visible = true;
     let hasSize = false;
-    let fit=1, viewZoom=positions.studio.zoom;
+    let fit=1, viewZoom=positions.studio.zoom, viewFitThreshold=positions.studio.fitThreshold;
     let model:RollModel|null=null;
     let didIntroduce=false;
     let rollAmount=0;
@@ -304,6 +277,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
     let swapStart=0;
     let lightTransition:{start:number;from:typeof lights.editorial;to:typeof lights.editorial}|null=null;
     let activeLight=lights.editorial;
+    let contactLength=2.06;
     const applyLight=(from:typeof lights.editorial,to:typeof lights.editorial,t:number) => {
       const mix=(a:number,b:number)=>THREE.MathUtils.lerp(a,b,t);
       const color=(a:string,b:string)=>new THREE.Color(a).lerp(new THREE.Color(b),t);
@@ -312,10 +286,13 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       key.color.copy(color(from.key,to.key)); rim.color.copy(color(from.rim,to.rim)); fill.color.copy(color(from.fill,to.fill));
       key.intensity=mix(from.keyPower,to.keyPower); rim.intensity=mix(from.rimPower,to.rimPower);fill.intensity=mix(from.fillPower,to.fillPower);
       ambient.intensity=mix(from.ambient,to.ambient);scene.environmentIntensity=mix(from.environment,to.environment);
+      stageWood.value=mix(from.wood,to.wood);
+      key.shadow.radius=mix(from.shadowRadius,to.shadowRadius)*shadowSize/1024;
+      renderer.shadowMap.needsUpdate=true;
       key.position.lerpVectors(new THREE.Vector3(...from.keyPosition),new THREE.Vector3(...to.keyPosition),t);
       rim.position.lerpVectors(new THREE.Vector3(...from.rimPosition),new THREE.Vector3(...to.rimPosition),t);
     };
-    let transition: { position: THREE.Vector3; target: THREE.Vector3; zoom: number; start: number; fromPosition: THREE.Vector3; fromTarget: THREE.Vector3; fromZoom: number } | null = null;
+    let transition: { position: THREE.Vector3; target: THREE.Vector3; zoom: number; start: number; fromPosition: THREE.Vector3; fromTarget: THREE.Vector3; fromZoom: number; fitThreshold:number; fromFitThreshold:number } | null = null;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const raycaster=new THREE.Raycaster();
     const plane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
@@ -395,11 +372,13 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       raf = requestAnimationFrame(now => {
         raf = 0;
         if (transition) {
-          const t = Math.min(1, (now-transition.start)/480);
+          const t = Math.min(1, (now-transition.start)/620);
           const eased = t*t*(3-2*t);
           camera.position.lerpVectors(transition.fromPosition, transition.position, eased);
           controls.target.lerpVectors(transition.fromTarget, transition.target, eased);
           viewZoom = THREE.MathUtils.lerp(transition.fromZoom,transition.zoom,eased);
+          viewFitThreshold=THREE.MathUtils.lerp(transition.fromFitThreshold,transition.fitThreshold,eased);
+          fit=studioFit(camera.aspect,viewFitThreshold);
           camera.zoom=viewZoom*fit;
           camera.updateProjectionMatrix();
           if (t >= 1) transition = null;
@@ -410,18 +389,21 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
           if(t>=1){activeLight=lightTransition.to;lightTransition=null;}
         }
         if (rollTransition) {
-          const t=Math.min(1,(now-rollTransition.start)/1550);
-          const smooth=t*t*(3-2*t);
+          const t=Math.min(1,(now-rollTransition.start)/1800);
+          const smooth=t*t*t*(t*(t*6-15)+10);
+          renderer.shadowMap.needsUpdate=true;
           rollAmount=THREE.MathUtils.lerp(rollTransition.from,rollTransition.to,smooth);
           if(t>=1)rollTransition=null;
         }
         if(model) deformRoll(model,rollAmount);
-        // The display mat settles closer to the floor while curled.
-        product.position.y=rollAmount<0?THREE.MathUtils.lerp(.065,.026,-rollAmount):THREE.MathUtils.lerp(.065,.028,rollAmount/.84);
-        contact.scale.y=2.12*(1-Math.max(0,rollAmount)*.87-Math.max(0,-rollAmount)*.23);
+        product.position.y=.0007;
+        // Fade the flat contour out when folding; the mesh shadow then takes over.
+        contact.scale.y=contactLength*(1-Math.max(0,rollAmount)*.87-Math.max(0,-rollAmount)*.23);
         contact.position.z=-.91*Math.max(0,rollAmount)*.7-.12*Math.max(0,-rollAmount);
+        (contact.material as THREE.MeshBasicMaterial).opacity=.88*(1-Math.min(1,Math.abs(rollAmount)*1.7));
         if(swapStart){
-          const t=Math.min(1,(now-swapStart)/350);
+          const t=Math.min(1,(now-swapStart)/420);
+          renderer.shadowMap.needsUpdate=true;
           product.scale.setScalar(.965+.035*(1-Math.pow(1-t,3)));
           if(t>=1)swapStart=0;
         }
@@ -439,7 +421,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       hasSize = w>0 && h>0;
       if (!hasSize) return;
       const aspect = w/h;
-      fit=Math.min(1,aspect/.87);
+      fit=studioFit(aspect,viewFitThreshold);
       camera.aspect=aspect;
       camera.zoom=viewZoom*fit;
       camera.updateProjectionMatrix();
@@ -463,6 +445,11 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       scene,renderer,camera,controls,product,print,printCanvas,roughnessCanvas,roughness,grain,surface,edge,rubber,rubberEdge,render,
       setModel: object => {
         model=prepareRoll(object);
+        const shape=editState.current.shape,dim=MAT_DIMENSIONS[shape];
+        const w=dim.width/100,h=dim.height/100;
+        shadowMap.update(w,h,shape==="clasico"?.025:w/2,shape==="capsula"?w/2:shape==="bala"?.02:.025);
+        contactLength=h+.24;contact.scale.x=w+.24;
+        renderer.shadowMap.needsUpdate=true;
         if(!didIntroduce && !reducedMotion && !editState.current.editing) {
           // Short, one-time product reveal on opening the studio; no autoplay
           // loop, and users with reduced motion see the final flat mat directly.
@@ -476,6 +463,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       },
       setEditing: value=>{
         controls.enabled=!value;
+        catalogResponse.value=value?.20:.48;
         if(!value&&dragging){
           if(canvas.hasPointerCapture(dragging.pointer))canvas.releasePointerCapture(dragging.pointer);
           dragging=null;cancelAnimationFrame(moveFrame);moveFrame=0;pendingMove=null;
@@ -485,27 +473,30 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       setLighting: preset => {
         const to=lights[preset];
         if(reducedMotion){applyLight(to,to,1);activeLight=to;lightTransition=null;}
-        else {lightTransition={from:activeLight,to,start:performance.now()};activeLight=to;}
+        else {
+          const from=lightTransition?{background:(scene.background as THREE.Color).getStyle(),floor:floorMaterial.color.getStyle(),key:key.color.getStyle(),rim:rim.color.getStyle(),fill:fill.color.getStyle(),keyPower:key.intensity,rimPower:rim.intensity,fillPower:fill.intensity,ambient:ambient.intensity,environment:scene.environmentIntensity,keyPosition:key.position.toArray(),rimPosition:rim.position.toArray(),wood:stageWood.value,shadowRadius:key.shadow.radius*1024/shadowSize}:activeLight;
+          lightTransition={from,to,start:performance.now()};
+        }
         render();
       },
       roll: value => {
         const to=value ? .84 : 0;
-        if(reducedMotion||Math.abs(rollAmount-to)<.0001){rollAmount=to;rollTransition=null;}
+        if(reducedMotion||Math.abs(rollAmount-to)<.0001){rollAmount=to;rollTransition=null;renderer.shadowMap.needsUpdate=true;}
         else rollTransition={from:rollAmount,to,start:performance.now()};
         render();
       },
       view: preset => {
         const pose=preset==="detail"||preset==="base"?-1:preset==="roll"?.84:0;
-        if(reducedMotion||Math.abs(rollAmount-pose)<.0001){rollAmount=pose;rollTransition=null;}
+        if(reducedMotion||Math.abs(rollAmount-pose)<.0001){rollAmount=pose;rollTransition=null;renderer.shadowMap.needsUpdate=true;}
         else rollTransition={from:rollAmount,to:pose,start:performance.now()};
-        const p=positions[preset];
-        const destination=new THREE.Vector3(...p.position);
-        const target=new THREE.Vector3(...p.target);
+        const state=editState.current;
+        const element=state.elements.find(item=>item.id===state.selectedId)??state.elements[0];
+        const {destination,target,zoom,fitThreshold}=studioPose(preset,MAT_DIMENSIONS[state.shape],element);
         if (reducedMotion) {
           transition=null; camera.position.copy(destination); controls.target.copy(target);
-          viewZoom=p.zoom;camera.zoom=viewZoom*fit; camera.updateProjectionMatrix(); controls.update(); render();
+          viewZoom=zoom;viewFitThreshold=fitThreshold;fit=studioFit(camera.aspect,viewFitThreshold);camera.zoom=viewZoom*fit; camera.updateProjectionMatrix(); controls.update(); render();
         } else {
-          transition={position:destination,target,zoom:p.zoom,start:performance.now(),fromPosition:camera.position.clone(),fromTarget:controls.target.clone(),fromZoom:viewZoom};
+          transition={position:destination,target,zoom,start:performance.now(),fromPosition:camera.position.clone(),fromTarget:controls.target.clone(),fromZoom:viewZoom,fitThreshold,fromFitThreshold:viewFitThreshold};
           render();
         }
       },
@@ -538,7 +529,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       renderer.domElement.removeEventListener("webglcontextlost",contextLost);
       disposeObject(scene,false);
       (floor.material as THREE.Material).dispose();
-      (contact.material as THREE.Material).dispose(); shadowMap.dispose();
+      (contact.material as THREE.Material).dispose(); shadowMap.texture.dispose();
       surface.dispose(); edge.dispose(); rubber.dispose(); rubberEdge.dispose();print.dispose();roughness.dispose();puNormal.dispose();relief.normal.dispose();relief.albedo.dispose();
       environment?.dispose(); key.shadow.map?.dispose();
       renderer.dispose();
@@ -637,7 +628,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
         if (finish.type==="texture" && pattern) context.drawImage(pattern,0,0,cw,ch);
         const grainPattern=context.createPattern(r.grain,"repeat");
         if(grainPattern){
-          context.save();context.globalCompositeOperation="soft-light";context.globalAlpha=.12;
+          context.save();context.globalCompositeOperation="soft-light";context.globalAlpha=.085;
           context.fillStyle=grainPattern;context.fillRect(0,0,cw,ch);context.restore();
         }
         for (const node of stage.find(".mat-engraving")) {
@@ -702,9 +693,11 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
     {view:"studio" as const,label:"Estudio",icon:Box},
     {view:"top" as const,label:"Desde arriba",icon:Scan},
     {view:"detail" as const,label:"Detalle",icon:Focus},
-    {view:"base" as const,label:"Caucho",icon:Scan},
+    {view:"base" as const,label:"Caucho",icon:Layers},
+    {view:"surface" as const,label:"Grabado",icon:Aperture},
   ];
   const buttonClass="flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-white/15 bg-black/15 text-white transition hover:bg-white/15 focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-40";
+  const viewportButtonClass=buttonClass+" !border-white/25 !bg-[#262321]/75 backdrop-blur-sm hover:!bg-[#262321]/90";
   return (
     <div ref={panel} role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined}
       aria-label={expanded ? "Mat Studio 3D · modo inmersivo" : "Mat Studio 3D"}
@@ -724,20 +717,20 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       </div>
       <div className={`relative min-w-0 ${expanded ? "min-h-0 flex-1" : ""}`}>
         <div ref={host} className={`w-full ${expanded ? "h-full" : "h-[320px] sm:h-[460px] lg:h-[610px]"}`} />
-        <div className="pointer-events-none absolute left-4 top-4 rounded-md border border-white/10 bg-black/25 px-2.5 py-2 text-[10px] uppercase tracking-[.14em] backdrop-blur-sm">
+        <div className="pointer-events-none absolute left-4 top-4 rounded-md border border-white/15 bg-[#262321]/75 px-2.5 py-2 text-[10px] uppercase tracking-[.14em] backdrop-blur-sm">
           <p className="text-white/60">{shape==="capsula"?"Cápsula":shape==="clasico"?"Clásico":"Bala"} · {MAT_DIMENSIONS[shape].height} × {MAT_DIMENSIONS[shape].width} cm</p><p className="mt-1 font-semibold">{finish.label}</p>
         </div>
         {status==="loading" && <div role="status" className="pointer-events-none absolute inset-0 grid place-items-center bg-[#262321]/70"><span className="rounded-full border border-white/15 bg-black/60 px-4 py-2 text-xs tracking-wide">Preparando tu mat 3D…</span></div>}
         {status==="error" && <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#262321] p-6 text-center"><p className="text-sm">No pudimos cargar la vista 3D en este dispositivo.</p><button type="button" onClick={onFallback} className="rounded-lg bg-white px-4 py-3 text-xs font-bold text-[#262321]">Continuar en 2D</button></div>}
         {status==="ready" && <div className="absolute bottom-3 right-3 flex flex-col gap-1.5">
-          <button type="button" className={buttonClass} aria-label="Acercar vista 3D" onClick={()=>runtime.current?.zoom(1.18)}><Plus size={17}/></button>
-          <button type="button" className={buttonClass} aria-label="Alejar vista 3D" onClick={()=>runtime.current?.zoom(1/1.18)}><Minus size={17}/></button>
-          <button type="button" className={buttonClass} aria-label="Restablecer cámara" onClick={()=>choose(editing?"top":"studio")}><RotateCcw size={16}/></button>
+          <button type="button" className={viewportButtonClass} aria-label="Acercar vista 3D" onClick={()=>runtime.current?.zoom(1.18)}><Plus size={17}/></button>
+          <button type="button" className={viewportButtonClass} aria-label="Alejar vista 3D" onClick={()=>runtime.current?.zoom(1/1.18)}><Minus size={17}/></button>
+          <button type="button" className={viewportButtonClass} aria-label="Restablecer cámara" onClick={()=>choose(editing?"top":"studio")}><RotateCcw size={16}/></button>
         </div>}
-        {status==="ready" && (currentView==="detail"||currentView==="base")&&!editing?<div className="pointer-events-none absolute bottom-3 left-3 max-w-[calc(100%-70px)] rounded-lg border border-white/15 bg-black/40 px-3 py-2 backdrop-blur-sm">
-          <p className="text-[11px] font-semibold text-[#f2d7c7]">{currentView==="base"?"Base de caucho natural":"Construcción de doble capa"}</p>
-          <p className="text-[10px] text-white/85">{currentView==="base"?"Relieve antideslizante en zigzag":"Poliuretano mate · caucho natural · 5 mm"}</p>
-        </div>:status==="ready"&&<p className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-1.5 text-[10px] text-white/80"><Move size={13}/> {editing?"Toca o arrastra el grabado":"Arrastra para girar"}</p>}
+        {status==="ready" && (currentView==="detail"||currentView==="base"||currentView==="surface")&&!editing?<div className="pointer-events-none absolute bottom-3 left-3 max-w-[calc(100%-70px)] rounded-lg border border-white/15 bg-[#262321]/80 px-3 py-2 backdrop-blur-sm">
+          <p className="text-[11px] font-semibold text-[#f2d7c7]">{currentView==="surface"?"Superficie y grabado láser":currentView==="base"?"Base de caucho natural":"Construcción de doble capa"}</p>
+          <p className="text-[10px] text-white/85">{currentView==="surface"?"Microtextura mate · grabado oscuro":currentView==="base"?"Relieve antideslizante en zigzag":"Poliuretano mate · caucho natural · 5 mm"}</p>
+        </div>:status==="ready"&&<p className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-1.5 rounded-md bg-[#262321]/75 px-2 py-1 text-[10px] text-white/95 backdrop-blur-sm"><Move size={13}/> {editing?"Toca o arrastra el grabado":"Arrastra para girar"}</p>}
       </div>
       <aside aria-label="Controles de Mat Studio"
         className={`flex min-h-0 min-w-0 shrink-0 flex-col border-t border-white/10 lg:border-l lg:border-t-0 ${expanded?(tab==="order"?"max-h-[57dvh] lg:max-h-none":"max-h-[50dvh] lg:max-h-none"):(tab==="order"?"max-h-[420px] sm:max-h-[440px] lg:max-h-[610px]":"max-h-[360px] sm:max-h-[440px] lg:max-h-[610px]")}`}>
@@ -759,11 +752,11 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
           {tab==="view"&&<>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[10px] font-semibold uppercase tracking-[.17em] text-[#dfc8b9]">Iluminación</p>
-          <div role="group" aria-label="Iluminación del estudio" className="flex items-center gap-1">
-            {([{id:"editorial",label:"Editorial",icon:Lamp},{id:"daylight",label:"Natural",icon:Sun},{id:"raking",label:"Rasante",icon:Moon}] as const).map(({id,label,icon:Icon})=><button key={id} type="button" disabled={status!=="ready"} aria-pressed={lighting===id} onClick={()=>chooseLight(id)} className={`flex min-h-9 items-center gap-1 rounded-md border px-2 text-[10px] font-semibold transition ${lighting===id?"border-[#d8b7a6] bg-[#d8b7a6]/15 text-[#f2d7c7]":"border-white/10 text-white/70 hover:bg-white/10"}`}><Icon size={13}/>{label}</button>)}
+          <div role="group" aria-label="Iluminación del estudio" className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+            {([{id:"editorial",label:"Editorial",icon:Lamp},{id:"daylight",label:"Natural",icon:Sun},{id:"raking",label:"Rasante",icon:Moon},{id:"pilates",label:"Pilates",icon:Sun}] as const).map(({id,label,icon:Icon})=><button key={id} type="button" disabled={status!=="ready"} aria-pressed={lighting===id} onClick={()=>chooseLight(id)} className={`flex min-h-9 items-center gap-1 rounded-md border px-2 text-[10px] font-semibold transition ${lighting===id?"border-[#d8b7a6] bg-[#d8b7a6]/15 text-[#f2d7c7]":"border-white/10 text-white/70 hover:bg-white/10"}`}><Icon size={13}/>{label}</button>)}
           </div>
         </div>
-        <div className="grid grid-cols-4 gap-1.5" aria-label="Ángulos de cámara">
+        <div className="grid grid-cols-5 gap-1" aria-label="Ángulos de cámara">
           {buttons.map(({view,label,icon:Icon})=><button key={view} type="button" disabled={status!=="ready"} aria-pressed={currentView===view} onClick={()=>choose(view)} className={`flex min-h-11 flex-col items-center justify-center gap-1 rounded-lg border px-1 py-2 text-[10px] font-semibold transition sm:text-xs ${currentView===view?"border-[#d8b7a6] bg-[#d8b7a6] text-[#262321]":"border-white/10 bg-white/5 text-white/80 hover:bg-white/10"} disabled:opacity-40`}><Icon size={17}/>{label}</button>)}
         </div>
         <div className="flex items-center gap-2">
@@ -772,7 +765,7 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
           <button type="button" disabled={status!=="ready"} aria-pressed={rolled} onClick={toggleRoll} className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#d8b7a6]/40 bg-[#d8b7a6]/10 px-2 text-xs font-semibold text-[#f2d7c7] transition hover:bg-[#d8b7a6]/20 disabled:opacity-40"><ScrollText size={15}/>{rolled?"Extender":"Enrollar"}</button>
           <button type="button" onClick={()=>selectTab("engraving")} className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#d8b7a6] px-2 text-xs font-semibold text-[#262321] transition hover:bg-[#e9cbb9]"><Pencil size={15}/> Personalizar</button>
         </div>
-        <p className="text-[10px] leading-relaxed text-white/50">Detalle y Caucho muestran el doblez real en 3D. Relieve y grabado simulados; la iluminación puede variar el color.</p>
+        <p className="text-[10px] leading-relaxed text-white/50">Detalle y Caucho muestran el doblez en 3D. Grabado acerca la superficie. Pilates simula un suelo de madera con luz natural; colores y materiales ilustrativos.</p>
 
           {downloads}
           </>}
