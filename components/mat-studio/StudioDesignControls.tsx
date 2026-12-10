@@ -27,6 +27,7 @@ type Props = {
   position:{x:number;y:number};
   onPosition:(x:number,y:number)=>void;
   hasSelected:boolean;
+  fittedToEnd:boolean;
 };
 
 export default function StudioDesignControls(p:Props) {
@@ -63,6 +64,7 @@ export default function StudioDesignControls(p:Props) {
             <span className="flex items-center justify-between gap-2 text-xs font-semibold"><span>Tamaño {p.selectedKind==="logo"?"del logo":"del texto"}</span><span className="tabular-nums text-[#f0cbb6]">{p.sizeLabel}</span></span>
             <input type="range" aria-label={p.selectedKind==="logo"?"Tamaño del logo":"Tamaño del texto"} className="mt-2 min-h-8 w-full accent-[#d8b7a6]" min={p.minSize} max={Math.max(p.minSize,p.maxSize)} step={p.sizeStep} value={p.size} onChange={e=>p.onSize(Number(e.target.value))}/>
           </label>
+          {p.fittedToEnd&&<p role="status" className="mt-1 text-[11px] text-[#f0cbb6]">Tamaño adaptado a la curva. Recupera el tamaño elegido al moverlo hacia el centro del mat.</p>}
           <div className="mt-1 grid grid-cols-3 gap-1.5" aria-label="Alineación">
             <button type="button" className={action} onClick={()=>p.onPlace("top")}><ArrowUp size={15}/> Arriba</button>
             <button type="button" className={action} aria-label="Centrar horizontalmente" title="Centrar sin cambiar la posición vertical" onClick={()=>p.onPlace("center")}><AlignCenter size={15}/> Centrar</button>

@@ -6,7 +6,7 @@ const context = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("components/mat-studio/design-layout.ts","utf8"),{
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2017}
 }).outputText,context);
-const {logoLayout,printablePosition,elementCorners}=context.exports;
+const {logoLayout,printablePosition,fitCapsuleEnd,elementCorners}=context.exports;
 for(const [shape,w,h] of [["capsula",68,181],["bala",69,182],["clasico",69,182]]){
   const item={aspect:.5,widthPercent:25,x:.5,y:.85,rotation:0};
   assert.equal(logoLayout(item,shape,w,h).y,.85);
@@ -33,3 +33,21 @@ for(const [shape,w,h] of [["capsula",68,181],["bala",69,182],["clasico",69,182]]
   }
 }
 console.log("Artwork placement: 85%, horizontal centering and rounded edge safety passed");
+
+// Regression: a large rotated or wide centered design used to stop before 85%.
+for(const aspect of [.2,1,5])for(const rotation of [0,45,90]){
+  const request={aspect,widthPercent:95,x:.5,y:.85,rotation};
+  const bottom=logoLayout(request,"capsula",68,181);
+  assert.ok(Math.abs(bottom.y-.85)<1e-6, JSON.stringify({request,bottom}));
+  assert.ok(bottom.effectivePercent<=bottom.requestedPercent);
+  const center=logoLayout({...request,y:.5},"capsula",68,181);
+  assert.equal(center.effectivePercent,center.requestedPercent);
+  const lowest=logoLayout({...request,y:1},"capsula",68,181);
+  assert.ok(lowest.y>=.85-1e-6);
+}
+const bigText=fitCapsuleEnd("capsula",68,181,64,20,.5,.85);
+assert.ok(bigText.scale<1);
+assert.ok(Math.abs(bigText.position.y-.85)<1e-6);
+assert.equal(fitCapsuleEnd("capsula",68,181,64,20,.5,.5).scale,1);
+assert.equal(fitCapsuleEnd("bala",69,182,64,20,.5,.85).scale,1);
+console.log("Capsule regression: wide/tall/rotated engravings reach 85% and recover requested size");

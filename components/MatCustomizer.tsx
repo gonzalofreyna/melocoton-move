@@ -15,7 +15,7 @@ import jsPDF from "jspdf";
 import dynamic from "next/dynamic";
 import { StudioShapePicker, StudioFinishPicker } from "./mat-studio/StudioOptions";
 import { MAT_DIMENSIONS, MAT_THICKNESS_MM, MAT_PRICE, type MatShape, type MatFinish } from "../lib/mat-config";
-import { logoLayout, printablePosition, type LogoItem, type StudioElement } from "./mat-studio/design-layout";
+import { logoLayout, printablePosition, fitCapsuleEnd, type LogoItem, type StudioElement } from "./mat-studio/design-layout";
 import StudioDesignControls from "./mat-studio/StudioDesignControls";
 
 const MatStudioView = dynamic(() => import("./mat-studio/MatStudioView"), {
@@ -76,7 +76,10 @@ function LogoImage({logo, shape, layout, matWidth, matHeight, matX, matY, tintCo
     draggable onClick={onSelect} onTap={onSelect}
     dragBoundFunc={pos=>{
       const d=MAT_DIMENSIONS[shape];
-      const next=logoLayout({...logo,x:(pos.x-matX)/matWidth,y:(pos.y-matY)/matHeight},shape,d.width,d.height);
+      const a=logo.rotation*Math.PI/180,c=Math.abs(Math.cos(a)),s=Math.abs(Math.sin(a));
+      const next=printablePosition(shape,d.width,d.height,
+        layout.widthCm*c+layout.heightCm*s,layout.widthCm*s+layout.heightCm*c,
+        (pos.x-matX)/matWidth,(pos.y-matY)/matHeight);
       return {x:matX+next.x*matWidth,y:matY+next.y*matHeight};
     }}
     onDragEnd={e=>onMove((e.target.x()-matX)/matWidth,(e.target.y()-matY)/matHeight)}/>;
@@ -308,11 +311,16 @@ export default function MatCustomizer() {
       fontSize *= .9;
       g = layout(fontSize);
     }
+    const {position,scale}=fitCapsuleEnd(shape,matDimensions.width,matDimensions.height,
+      g.boundW/matWidth*matDimensions.width,g.boundH/matHeight*matDimensions.height,item.x/100,item.y/100);
+    if(scale<1){
+      fontSize*=scale;
+      g={...g,fontSize,width:g.width*scale,height:g.height*scale,boundW:g.boundW*scale,boundH:g.boundH*scale};
+    }
     const constrain = (x:number,y:number) => printablePosition(shape,matDimensions.width,matDimensions.height,
       g.boundW/matWidth*matDimensions.width,g.boundH/matHeight*matDimensions.height,x,y);
-    const position=constrain(item.x/100,item.y/100);
     const centerX=position.x*matWidth,centerY=position.y*matHeight;
-    return { ...g, centerX, centerY, constrain,
+    return { ...g, centerX, centerY, constrain, fittedToEnd:scale<.9999,
       xCm: Number(((centerX - g.width / 2) / matWidth * matDimensions.width).toFixed(1)),
       yCm: Number(((centerY - g.height / 2) / matHeight * matDimensions.height).toFixed(1)),
       effectiveSizeCm: Number((fontSize / pxPerCm).toFixed(1)) };
@@ -469,7 +477,7 @@ export default function MatCustomizer() {
   const updateLogo = (updatedLogo: LogoItem) => {
     const layout=logoLayout(updatedLogo,shape,matDimensions.width,matDimensions.height);
     setLogos(prev=>prev.map(logo=>logo.id===updatedLogo.id?{
-      ...updatedLogo,x:layout.x,y:layout.y,widthPercent:layout.effectivePercent,
+      ...updatedLogo,x:layout.x,y:layout.y,widthPercent:layout.requestedPercent,
     }:logo));
   };
   const selectElement=(id:string)=>{
@@ -481,9 +489,8 @@ export default function MatCustomizer() {
     if(logo){updateLogo({...logo,x,y});return;}
     const item=engravings.find(t=>t.id===id);
     if(!item)return;
-    const g=engravingGeometry(item);
-    const next=g.constrain(x,y);
-    updateText(id,{position,x:next.x*100,y:next.y*100});
+    const g=engravingGeometry({...item,x:x*100,y:y*100});
+    updateText(id,{position,x:g.centerX/matWidth*100,y:g.centerY/matHeight*100});
   };
 
   const downloadPNG = () => {
@@ -613,7 +620,7 @@ export default function MatCustomizer() {
     text={chosenText?.text} font={chosenText?.font}
     onText={value=>chosenText&&updateText(chosenText.id,{text:value})}
     onFont={value=>chosenText&&updateText(chosenText.id,{font:value as EngravingItem["font"]})}
-    size={chosenLogo?selectedLogoLayout?.effectivePercent??25:chosenText?.sizeCm??6}
+    size={chosenLogo?selectedLogoLayout?.requestedPercent??25:chosenText?.sizeCm??6}
     sizeLabel={chosenLogo?`${(selectedLogoLayout?.widthCm??0).toFixed(1)} cm de ancho`:`${(selectedTextLayout?.effectiveSizeCm??0).toFixed(1)} cm de alto`}
     minSize={chosenLogo?Math.min(5,selectedLogoLayout?.maxPercent??5):.5}
     maxSize={chosenLogo?selectedLogoLayout?.maxPercent??100:6} sizeStep={chosenLogo?.id?1:.1}
@@ -624,6 +631,7 @@ export default function MatCustomizer() {
     onPlace={placeSelected}
     onRemove={()=>{if(chosenLogo)removeSelectedLogo();else if(chosenText){removeText(chosenText.id);const next=engravings.find(t=>t.id!==chosenText.id);if(next)setSelectedTextId(next.id);else if(logos.length){setPersonalizeMode("logo");setSelectedLogoId(logos[0].id);}}}}
     position={{x:selectedElement?.x??.5,y:selectedElement?.y??.5}} onPosition={(x,y)=>selectedId&&moveElement(selectedId,x,y)}
+    fittedToEnd={!!(selectedLogoLayout?.fittedToEnd||selectedTextLayout?.fittedToEnd)}
     hasSelected={!!(chosenLogo||chosenText?.text.trim())}/>;
 
   const shapePicker=<StudioShapePicker shape={shape} onShape={setShape}/>;

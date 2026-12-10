@@ -44,6 +44,27 @@ export function printablePosition(shape:string,widthCm:number,heightCm:number,bo
   return {x:centerX,y:clamp(y,minY,maxY),minX,maxX,minY,maxY};
 }
 
+/** Preserve the requested size in state, but proportionally fit artwork
+ * near capsule ends so a centered design can reach 15% / 85%. Beyond those
+ * targets it may travel farther only if the fitted artwork actually fits. */
+export function fitCapsuleEnd(shape:string,w:number,h:number,boundW:number,boundH:number,x:number,y:number) {
+  const initial=printablePosition(shape,w,h,boundW,boundH,x,y);
+  if(shape!=="capsula")return {position:initial,scale:1};
+  const goal=clamp(y,.15,.85);
+  if(goal>=initial.minY-1e-9&&goal<=initial.maxY+1e-9)return {position:initial,scale:1};
+  // Keep the visible horizontal center fixed and search for the largest
+  // proportional size that fits. Avoid making off-center artwork tiny.
+  const at=(scale:number)=>printablePosition(shape,w,h,boundW*scale,boundH*scale,initial.x,y);
+  const fits=(scale:number)=>{
+    const p=at(scale);
+    return goal>=p.minY-1e-9&&goal<=p.maxY+1e-9;
+  };
+  let lo=.25,hi=1;
+  if(!fits(lo))return {position:initial,scale:1};
+  for(let i=0;i<24;i++){const mid=(lo+hi)/2;if(fits(mid))lo=mid;else hi=mid;}
+  return {position:at(lo),scale:lo};
+}
+
 /** Use physical units and a conservative printable rectangle within curved
  * ends. Rotated artwork and very tall logos cannot overflow the laminate. */
 export function logoLayout(logo:LogoItem,shape:string,widthCm:number,heightCm:number) {
@@ -58,12 +79,14 @@ export function logoLayout(logo:LogoItem,shape:string,widthCm:number,heightCm:nu
   const w=clamp(widthCm*logo.widthPercent/100,Math.min(widthCm*.05,maxWidth),maxWidth);
   const h=w*ratio;
   const boundW=w*coeffW,boundH=w*coeffH;
-  const position=printablePosition(shape,widthCm,heightCm,boundW,boundH,logo.x,logo.y);
+  const {position,scale}=fitCapsuleEnd(shape,widthCm,heightCm,boundW,boundH,logo.x,logo.y);
   return {
     ...position,
-    width:w/widthCm,height:h/heightCm,widthCm:w,heightCm:h,
+    width:w*scale/widthCm,height:h*scale/heightCm,widthCm:w*scale,heightCm:h*scale,
     maxPercent:maxWidth/widthCm*100,
-    effectivePercent:w/widthCm*100,
+    requestedPercent:w/widthCm*100,
+    effectivePercent:w*scale/widthCm*100,
+    fittedToEnd:scale<.9999,
   };
 }
 
