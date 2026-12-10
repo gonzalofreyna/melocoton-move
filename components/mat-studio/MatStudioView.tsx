@@ -705,7 +705,8 @@ export default function MatStudioView({ shape, finish, stageRef, rect, editing, 
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-3 lg:col-span-2">
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-[.26em] text-[#d8b7a6]">Melocotón Move</p>
-          <p className="text-sm font-semibold tracking-wide">MAT STUDIO <span className="font-normal text-white/50">/ Atelier</span></p>
+          <p className="text-lg font-semibold leading-tight tracking-wide">MAT STUDIO</p>
+          <p className="text-[11px] font-normal leading-tight text-[#c4b4aa]">Make it yours.</p>
         </div>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 rounded-full border border-white/15 px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white/80">
