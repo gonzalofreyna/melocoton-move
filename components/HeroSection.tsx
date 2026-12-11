@@ -143,6 +143,8 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
     let mobile=false;
     const spacing=2*Math.PI/3;
     let carouselAngle=-HERO_SHAPES.findIndex(item=>item.id===latestShape.current)*spacing;
+    let orbitFrom=carouselAngle, orbitTo=carouselAngle, orbitStarted=0;
+    let lastSelected=latestShape.current;
     const palettes:Record<string,[string,string,string]>={
       "#741D32":["#241325","#a44d61","#f6aa80"],"#D5CEBC":["#302923","#937e63","#f4ce9d"],"#285D48":["#081e26","#21645d","#8cd5c6"],"#F2DADD":["#35213c","#a36b91","#f7b4bc"],"#3D3A3B":["#111a2b","#43546c","#acb9cd"]
     };
@@ -196,15 +198,23 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
       // Orbit continuously from right to left, keeping all three products in the same 3D scene.
       const selected=HERO_SHAPES.findIndex(item=>item.id===latestShape.current);
       const desired=-selected*spacing;
-      const remaining=Math.atan2(Math.sin(desired-carouselAngle),Math.cos(desired-carouselAngle));
-      carouselAngle+=reduceMotion?remaining:remaining*.085;
+      if(lastSelected!==latestShape.current){
+        lastSelected=latestShape.current;
+        orbitFrom=carouselAngle;
+        orbitTo=orbitFrom+Math.atan2(Math.sin(desired-orbitFrom),Math.cos(desired-orbitFrom));
+        orbitStarted=ts||performance.now();
+      }
+      const progress=reduceMotion?1:Math.min(1,Math.max(0,((ts||performance.now())-orbitStarted)/1650));
+      const eased=progress*progress*progress*(progress*(progress*6-15)+10);
+      carouselAngle=THREE.MathUtils.lerp(orbitFrom,orbitTo,eased);
       for(const {index,group} of mats){
         const angle=carouselAngle+index*spacing;
         const front=(Math.cos(angle)+1)/2;
+        const prominence=Math.pow(front,1.8);
         const side=Math.sin(angle);
         group.visible=true;
-        group.position.set(side*(mobile?.76:1.16),1.23+Math.sin(t*.95+index*.85)*.035-(1-front)*.09,-(1-front)*(mobile?.82:.95));
-        group.scale.setScalar(.69+.31*front);
+        group.position.set(side*(mobile?.65:1.02),1.23+Math.sin(t*.95+index*.85)*.035-(1-prominence)*.06,-(1-prominence)*(mobile?1.20:1.45));
+        group.scale.setScalar(.48+.52*prominence);
         group.rotation.set(pointer.y*.08,-.19+pointer.x*.18-side*.18,-.10+Math.sin(t*.55+index*.7)*.018+side*.10);
       }
       camera.lookAt(0,mobile?.92:1.10,0);
@@ -241,7 +251,7 @@ function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:bool
   const [paused,setPaused]=useState(false);
   useEffect(()=>{
     if(!active||reduceMotion||paused)return;
-    const timer=window.setInterval(()=>setShape(current=>HERO_SHAPES[(HERO_SHAPES.findIndex(item=>item.id===current)+1)%3].id),2000);
+    const timer=window.setInterval(()=>setShape(current=>HERO_SHAPES[(HERO_SHAPES.findIndex(item=>item.id===current)+1)%3].id),3000);
     return ()=>window.clearInterval(timer);
   },[active,reduceMotion,paused]);
   const Heading=isMain?"h1":"h2";
