@@ -159,10 +159,11 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
     const wakeCenters=Array.from({length:4},()=>new THREE.Vector2());
     const wakeTimes=Array<number>(4).fill(-100);
     const wakeAges=Array<number>(4).fill(100);
-    const shader={uniforms:{color:{value:new THREE.Color()},tDiffuse:{value:null},textureMatrix:{value:new THREE.Matrix4()},time:{value:0},tint:{value:skyMid},glow:{value:skyGlow},depthColor:{value:skyDark},wakeCenters:{value:wakeCenters},wakeAges:{value:wakeAges},detail:{value:1}},fragmentShader:`
+    const shader={uniforms:{color:{value:new THREE.Color()},tDiffuse:{value:null},textureMatrix:{value:new THREE.Matrix4()},time:{value:0},tint:{value:skyMid},glow:{value:skyGlow},depthColor:{value:skyDark},pressureCenter:{value:new THREE.Vector2()},wakeCenters:{value:wakeCenters},wakeAges:{value:wakeAges},detail:{value:1}},fragmentShader:`
       uniform sampler2D tDiffuse;
       uniform float time,detail;
       uniform vec3 tint,glow,depthColor;
+      uniform vec2 pressureCenter;
       uniform vec2 wakeCenters[4];
       uniform float wakeAges[4];
       varying vec4 vUv;
@@ -202,6 +203,15 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
           +waveSlope(q,vec2(-.12,.993),23.,time*.95,.30)
           +waveSlope(q,vec2(.23,.973),42.,-time*1.65,.15));
         slope+=nearDetail*detail*waveSlope(q,vec2(-.16,.987),61.,time*1.8,.075);
+        // Persistent, soft pressure ripples beneath the foreground mat.
+        // In world space they are circular; perspective naturally flattens them.
+        vec2 pressureDelta=p-pressureCenter;
+        float pressureDistance=length(pressureDelta);
+        float pressureRadius=.52+.035*sin(time*.7);
+        float pressureFront=pressureDistance-pressureRadius;
+        float pressureEnvelope=exp(-pow(pressureFront*5.4,2.))*smoothstep(.05,.18,pressureDistance);
+        float pressureWave=cos(pressureFront*17.-time*.65)*pressureEnvelope;
+        slope+=pressureDelta/max(pressureDistance,.001)*pressureWave*.85;
         for(int i=0;i<4;i++){
           float age=wakeAges[i];
           if(age<4.){
@@ -236,6 +246,11 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
         vec3 reflected=texture2D(tDiffuse,clamp(uv+distortion,.002,.998)).rgb;
         float reflectivity=mix(.26,.51,fresnel);
         vec3 outColor=mix(water,reflected,reflectivity);
+        // Soft contact shadow and a luminous rim anchor the floating object visually.
+        float pressureBasin=exp(-pow(pressureDistance/.43,2.));
+        float pressureRim=exp(-pow(pressureFront*11.,2.));
+        outColor*=1.-pressureBasin*.25;
+        outColor+=horizonLight*pressureRim*.23;
         outColor=mix(outColor,reflected,distanceFade*.42);
         gl_FragColor=vec4(outColor,1.);
         #include <tonemapping_fragment>
@@ -304,6 +319,8 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
         group.scale.setScalar(.48+.52*prominence);
         group.rotation.set(pointer.y*.08,-.19+pointer.x*.18-side*.18,-.10+Math.sin(t*.55+index*.7)*.018+side*.10);
       }
+      const foreground=mats[selected]?.group;
+      if(foreground)waterUniforms.pressureCenter.value.set(foreground.position.x,-foreground.position.z);
       camera.lookAt(0,mobile?.92:1.10,0);
       renderer.render(scene,camera);
     };
