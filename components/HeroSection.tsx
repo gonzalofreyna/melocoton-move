@@ -213,7 +213,9 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
         const prominence=Math.pow(front,1.8);
         const side=Math.sin(angle);
         group.visible=true;
-        group.position.set(side*(mobile?.65:1.02),1.23+Math.sin(t*.95+index*.85)*.035-(1-prominence)*.06,-(1-prominence)*(mobile?1.20:1.45));
+        // Wider orbit leaves a visible gap between the foreground and rear silhouettes.
+        const lateralRadius=mobile?THREE.MathUtils.clamp(camera.aspect*1.75,.88,1.10):1.38;
+        group.position.set(side*lateralRadius,1.23+Math.sin(t*.95+index*.85)*.035-(1-prominence)*.06,-(1-prominence)*(mobile?1.20:1.45));
         group.scale.setScalar(.48+.52*prominence);
         group.rotation.set(pointer.y*.08,-.19+pointer.x*.18-side*.18,-.10+Math.sin(t*.55+index*.7)*.018+side*.10);
       }
