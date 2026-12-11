@@ -190,16 +190,18 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
         vec3 viewDir=normalize(cameraPosition-worldPoint);
         float distanceToEye=length(cameraPosition-worldPoint);
         float nearDetail=1.-smoothstep(3.,16.,distanceToEye);
-        vec2 drift=vec2(time*.075,-time*.046);
-        vec2 field=p*vec2(.65,1.05)+drift;
-        vec2 warp=vec2(waterNoise(field),waterNoise(field+vec2(8.3,4.7)))-.5;
-        vec2 q=p+warp*vec2(.9,1.8);
-        float variation=.65+.7*waterNoise(p*.57-drift+vec2(3.2,9.1));
+        // Long, nearly horizontal swells with smaller ripples travelling over them.
+        vec2 drift=vec2(time*.055,-time*.075);
+        vec2 field=p*vec2(.38,1.05)+drift;
+        float bend=waterNoise(field)-.5;
+        float secondary=waterNoise(field*1.85+vec2(8.3,4.7))-.5;
+        vec2 q=p+vec2(secondary*.45,bend*.62+secondary*.20);
+        float variation=.78+.44*waterNoise(p*vec2(.42,.68)-drift);
         vec2 slope=variation*(
-          waveSlope(q,vec2(.10,.995),7.0,-time*.85,.58)
-          +waveSlope(q+warp*.45,vec2(-.28,.96),12.5,time*.67,.31)
-          +waveSlope(q,vec2(.42,.907),19.0,-time*.96,.17));
-        slope+=nearDetail*detail*waveSlope(q,vec2(-.23,.973),36.,time*1.25,.085);
+          waveSlope(q,vec2(.035,.9994),12.5,-time*1.25,.65)
+          +waveSlope(q,vec2(-.12,.993),23.,time*.95,.30)
+          +waveSlope(q,vec2(.23,.973),42.,-time*1.65,.15));
+        slope+=nearDetail*detail*waveSlope(q,vec2(-.16,.987),61.,time*1.8,.075);
         for(int i=0;i<4;i++){
           float age=wakeAges[i];
           if(age<4.){
@@ -212,34 +214,29 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
         }
         // Stronger normal variation makes a glossy, curved surface reflect different
         // parts of the sky even when the planar reflection itself is a smooth gradient.
-        vec3 normal=normalize(vec3(-slope.x*.23,1.,slope.y*.29));
+        vec3 normal=normalize(vec3(-slope.x*.28,1.,slope.y*.42));
         float fresnel=.045+.955*pow(1.-clamp(dot(normal,viewDir),0.,1.),5.);
         vec3 skyDirection=reflect(-viewDir,normal);
-        vec3 sunDirection=normalize(vec3(0.,.065,-1.));
-        // A wide backlight across the horizon produces elongated, moving
-        // specular ribbons, with a brighter core directly beneath the mat.
-        vec2 angularOffset=skyDirection.xy-sunDirection.xy;
-        float broadLight=exp(-pow(angularOffset.y*5.0,2.)-pow(angularOffset.x*1.45,2.));
-        float sharpLight=exp(-pow(angularOffset.y*12.0,2.)-pow(angularOffset.x*2.8,2.));
-        float crest=smoothstep(-.10,.55,slope.y);
-        float distant=smoothstep(10.,42.,distanceToEye);
-        float lightPath=exp(-pow(skyDirection.x*1.7,2.));
-        vec3 deep=mix(depthColor,tint,.13);
-        vec3 ambient=mix(deep,tint,.18+.14*broadLight);
-        // Bright, visibly broken ribbons follow the flowing surface normals;
-        // smaller highlights are subdued at a distance to avoid shimmer aliasing.
-        float ribbon=broadLight*(.22+.78*crest);
-        float sparkle=sharpLight*(.35+.65*crest);
-        vec3 water=ambient+glow*(ribbon*.85+sparkle*1.65);
-        float distortionStrength=mix(.003,.026,nearDetail);
-        vec2 distortion=vec2(slope.x*1.25,slope.y)*distortionStrength;
+        // Reflect a luminous horizontal horizon and its central light source
+        // onto the facets; dark facets reflect the upper sky instead.
+        float elevation=abs(skyDirection.y-.025);
+        float band=exp(-pow(elevation*4.3,2.));
+        float glint=exp(-pow(elevation*10.0,2.));
+        float core=exp(-pow(skyDirection.x*2.35,2.));
+        float crest=smoothstep(-.45,.38,slope.y);
+        float distanceFade=smoothstep(12.,48.,distanceToEye);
+        vec3 deep=depthColor*.26;
+        vec3 horizonLight=mix(tint,glow,.22+.78*core);
+        vec3 water=mix(deep,horizonLight,clamp(band*.78+crest*.29,0.,1.));
+        water+=horizonLight*glint*(.20+.55*core);
+        // A modest crest gain keeps the horizontal reflections legible even
+        // where the reflected sky is otherwise almost a flat colour.
+        water*=mix(.48,1.35,crest);
+        vec2 distortion=vec2(slope.x*.018,slope.y*.036)*mix(.28,1.,nearDetail);
         vec3 reflected=texture2D(tDiffuse,clamp(uv+distortion,.002,.998)).rgb;
-        float reflectivity=mix(.22,.48,fresnel);
+        float reflectivity=mix(.26,.51,fresnel);
         vec3 outColor=mix(water,reflected,reflectivity);
-        outColor+=glow*sharpLight*lightPath*.75;
-        outColor*=mix(.76,1.12,crest);
-        outColor=mix(outColor,reflected,distant*.20);
-        outColor*=mix(.92,1.,smoothstep(0.,.55,uv.y));
+        outColor=mix(outColor,reflected,distanceFade*.42);
         gl_FragColor=vec4(outColor,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -351,7 +348,7 @@ function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:bool
   const Heading=isMain?"h1":"h2";
   return <div className="relative isolate flex h-full w-full flex-col overflow-hidden bg-[#241325] text-white">
     <MatStage color={color} shape={shape} onShapeChange={setShape} active={active} reduceMotion={reduceMotion}/>
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/35"/>
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-black/35"/>
     <div className="pointer-events-none relative z-10 mx-auto mt-[112px] max-w-[90%] text-center md:absolute md:left-[6vw] md:top-32 md:mt-0 md:text-left">
       <p className="mt-2 hidden text-sm text-white/80 md:block">Forma · Color · Grabado láser</p>
     </div>
