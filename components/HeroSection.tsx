@@ -151,7 +151,7 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
     const initial=palettes[latest.current]||palettes["#741D32"];
     const skyDark=new THREE.Color(initial[0]),skyMid=new THREE.Color(initial[1]),skyGlow=new THREE.Color(initial[2]);
     const skyGeo=new THREE.SphereGeometry(65,32,20);
-    const skyMat=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:{dark:{value:skyDark},mid:{value:skyMid},glow:{value:skyGlow}},vertexShader:`varying vec3 vDir;void main(){vDir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,fragmentShader:`varying vec3 vDir;uniform vec3 dark,mid,glow;void main(){vec3 d=normalize(vDir);float h=max(d.y,0.);vec3 c=mix(mid,dark,smoothstep(0.,.42,h));float sun=exp(-pow((d.x)*2.6,2.)-pow((d.y-.025)*5.,2.));c=mix(c,glow,sun*.82);gl_FragColor=vec4(c,1.); #include <colorspace_fragment>
+    const skyMat=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:{dark:{value:skyDark},mid:{value:skyMid},glow:{value:skyGlow}},vertexShader:`varying vec3 vDir;void main(){vDir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,fragmentShader:`varying vec3 vDir;uniform vec3 dark,mid,glow;void main(){vec3 d=normalize(vDir);float h=max(d.y,0.);vec3 c=mix(mid,dark,smoothstep(0.,.42,h));float sun=exp(-pow((d.x)*3.1,2.)-pow((d.y-.025)*5.5,2.));float hot=exp(-pow(d.x*6.,2.)-pow((d.y-.035)*10.,2.));c=mix(c,glow,sun*.94);c+=glow*hot*.20;gl_FragColor=vec4(c,1.); #include <colorspace_fragment>
     }`.replace(" #include","\n#include")});
     const sky=new THREE.Mesh(skyGeo,skyMat);scene.add(sky);
     // Keep the real planar reflection, but shade it with layered directional water normals.
@@ -159,11 +159,13 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
     const wakeCenters=Array.from({length:4},()=>new THREE.Vector2());
     const wakeTimes=Array<number>(4).fill(-100);
     const wakeAges=Array<number>(4).fill(100);
-    const shader={uniforms:{color:{value:new THREE.Color()},tDiffuse:{value:null},textureMatrix:{value:new THREE.Matrix4()},time:{value:0},tint:{value:skyMid},glow:{value:skyGlow},depthColor:{value:skyDark},pressureCenter:{value:new THREE.Vector2()},wakeCenters:{value:wakeCenters},wakeAges:{value:wakeAges},detail:{value:1}},fragmentShader:`
+    const shader={uniforms:{color:{value:new THREE.Color()},tDiffuse:{value:null},textureMatrix:{value:new THREE.Matrix4()},time:{value:0},tint:{value:skyMid},glow:{value:skyGlow},depthColor:{value:skyDark},pressureCenter:{value:new THREE.Vector2()},matShadowCenters:{value:Array.from({length:3},()=>new THREE.Vector2())},matShadowStrengths:{value:[1,0,0]},wakeCenters:{value:wakeCenters},wakeAges:{value:wakeAges},detail:{value:1}},fragmentShader:`
       uniform sampler2D tDiffuse;
       uniform float time,detail;
       uniform vec3 tint,glow,depthColor;
       uniform vec2 pressureCenter;
+      uniform vec2 matShadowCenters[3];
+      uniform float matShadowStrengths[3];
       uniform vec2 wakeCenters[4];
       uniform float wakeAges[4];
       varying vec4 vUv;
@@ -235,22 +237,30 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
         float core=exp(-pow(skyDirection.x*2.35,2.));
         float crest=smoothstep(-.45,.38,slope.y);
         float distanceFade=smoothstep(12.,48.,distanceToEye);
-        vec3 deep=depthColor*.26;
+        vec3 deep=depthColor*.12;
         vec3 horizonLight=mix(tint,glow,.22+.78*core);
         vec3 water=mix(deep,horizonLight,clamp(band*.78+crest*.29,0.,1.));
-        water+=horizonLight*glint*(.20+.55*core);
+        water+=horizonLight*glint*(.20+.88*core);
         // A modest crest gain keeps the horizontal reflections legible even
         // where the reflected sky is otherwise almost a flat colour.
-        water*=mix(.48,1.35,crest);
+        water*=mix(.34,1.40,crest);
         vec2 distortion=vec2(slope.x*.018,slope.y*.036)*mix(.28,1.,nearDetail);
         vec3 reflected=texture2D(tDiffuse,clamp(uv+distortion,.002,.998)).rgb;
-        float reflectivity=mix(.26,.51,fresnel);
+        float reflectivity=mix(.40,.67,fresnel);
         vec3 outColor=mix(water,reflected,reflectivity);
         // Soft contact shadow and a luminous rim anchor the floating object visually.
         float pressureBasin=exp(-pow(pressureDistance/.43,2.));
         float pressureRim=exp(-pow(pressureFront*11.,2.));
-        outColor*=1.-pressureBasin*.25;
+        outColor*=1.-pressureBasin*.52;
         outColor+=horizonLight*pressureRim*.23;
+        float shadow=0.;
+        for(int i=0;i<3;i++){
+          vec2 delta=p-matShadowCenters[i];
+          delta.y+=.28;
+          float footprint=exp(-dot(delta*vec2(3.0,1.65),delta*vec2(3.0,1.65)));
+          shadow=max(shadow,footprint*matShadowStrengths[i]);
+        }
+        outColor*=1.-shadow*.47;
         outColor=mix(outColor,reflected,distanceFade*.42);
         gl_FragColor=vec4(outColor,1.);
         #include <tonemapping_fragment>
@@ -319,6 +329,10 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
         group.scale.setScalar(.48+.52*prominence);
         group.rotation.set(pointer.y*.08,-.19+pointer.x*.18-side*.18,-.10+Math.sin(t*.55+index*.7)*.018+side*.10);
       }
+      for(const {index,group} of mats){
+        waterUniforms.matShadowCenters.value[index].set(group.position.x,-group.position.z);
+        waterUniforms.matShadowStrengths.value[index]=group.scale.x;
+      }
       const foreground=mats[selected]?.group;
       if(foreground)waterUniforms.pressureCenter.value.set(foreground.position.x,-foreground.position.z);
       camera.lookAt(0,mobile?.92:1.10,0);
@@ -369,9 +383,9 @@ function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:bool
     <div className="pointer-events-none absolute z-10 hidden max-w-[90%] text-left md:left-[6vw] md:top-32 md:block">
       <p className="mt-2 hidden text-sm text-white/80 md:block">Forma · Color · Grabado láser</p>
     </div>
-    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-between px-5 pt-[clamp(76px,13svh,120px)] pb-[calc(112px+env(safe-area-inset-bottom))] text-center md:relative md:inset-auto md:mt-auto md:flex-row md:items-end md:gap-3 md:px-[6vw] md:pt-0 md:pb-16 md:text-left">
+    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-end gap-3 px-5 pb-[calc(112px+env(safe-area-inset-bottom))] text-center md:relative md:inset-auto md:mt-auto md:flex-row md:items-end md:justify-between md:gap-3 md:px-[6vw] md:pt-0 md:pb-16 md:text-left">
       <div className="max-w-full md:pointer-events-auto">
-        <Heading className="font-display text-[clamp(1.85rem,7.7vw,2.65rem)] leading-[.98] tracking-[-.045em] md:text-[clamp(2.2rem,6vw,5.5rem)] md:leading-[.94]">Tu movimiento.<br/><em className="font-normal"> Tu esencia.</em></Heading>
+        <Heading className="font-display text-[clamp(1.45rem,5.6vw,2rem)] leading-[1.02] tracking-[-.045em] md:text-[clamp(2.2rem,6vw,5.5rem)] md:leading-[.94]">Tu movimiento.<br className="hidden md:block"/><em className="font-normal"> Tu esencia.</em></Heading>
         <p className="mt-2 text-xs text-white/85 sm:text-sm">Un mat profesional, creado por ti.</p>
       </div>
       <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-2 md:items-end md:gap-1">
