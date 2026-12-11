@@ -154,25 +154,59 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
     const skyMat=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:{dark:{value:skyDark},mid:{value:skyMid},glow:{value:skyGlow}},vertexShader:`varying vec3 vDir;void main(){vDir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,fragmentShader:`varying vec3 vDir;uniform vec3 dark,mid,glow;void main(){vec3 d=normalize(vDir);float h=max(d.y,0.);vec3 c=mix(mid,dark,smoothstep(0.,.42,h));float sun=exp(-pow((d.x)*2.6,2.)-pow((d.y-.025)*5.,2.));c=mix(c,glow,sun*.82);gl_FragColor=vec4(c,1.); #include <colorspace_fragment>
     }`.replace(" #include","\n#include")});
     const sky=new THREE.Mesh(skyGeo,skyMat);scene.add(sky);
-    // A genuine reflected camera render, distorted by procedural waves in the sampling shader.
+    // Keep the real planar reflection, but shade it with layered directional water normals.
     const oceanGeo=new THREE.PlaneGeometry(100,100);
-    const shader={uniforms:{color:{value:new THREE.Color()},tDiffuse:{value:null},textureMatrix:{value:new THREE.Matrix4()},time:{value:0},tint:{value:skyMid},wake:{value:new THREE.Vector2(0,0)},wakeAge:{value:100}},fragmentShader:`
-      uniform sampler2D tDiffuse; uniform float time,wakeAge; uniform vec3 tint; uniform vec2 wake;
-      varying vec4 vUv; varying vec2 seaPoint;
+    const wakeCenters=Array.from({length:4},()=>new THREE.Vector2());
+    const wakeTimes=Array<number>(4).fill(-100);
+    const wakeAges=Array<number>(4).fill(100);
+    const shader={uniforms:{color:{value:new THREE.Color()},tDiffuse:{value:null},textureMatrix:{value:new THREE.Matrix4()},time:{value:0},tint:{value:skyMid},glow:{value:skyGlow},wakeCenters:{value:wakeCenters},wakeAges:{value:wakeAges},detail:{value:1}},fragmentShader:`
+      uniform sampler2D tDiffuse;
+      uniform float time,detail;
+      uniform vec3 tint,glow;
+      uniform vec2 wakeCenters[4];
+      uniform float wakeAges[4];
+      varying vec4 vUv;
+      varying vec2 seaPoint;
+      varying vec3 worldPoint;
+      vec2 waveSlope(vec2 p,vec2 direction,float frequency,float speed,float amplitude){
+        return direction*(cos(dot(p,direction)*frequency+time*speed)*amplitude);
+      }
       void main(){
-        vec2 uv=vUv.xy/vUv.w; vec2 p=seaPoint;
-        float d=length(p-wake);
-        float ring=sin(d*32.-wakeAge*6.)*exp(-abs(d-wakeAge*.6)*2.5)*exp(-wakeAge*.65);
-        float wave=sin(p.y*23.+sin(p.x*4.+time*.5)*1.7-time*1.6)+.5*sin(p.y*51.+p.x*8.+time*1.1);
-        vec2 distortion=vec2(sin(p.y*13.+time)*.0025,(wave+ring*2.)*.005);
-        vec3 reflected=texture2D(tDiffuse,clamp(uv+distortion,0.002,.998)).rgb;
-        float glint=pow(max(0.,wave*.58),4.)*.09;
-        vec3 outColor=mix(reflected,tint,.19)+glint;
-        outColor*=mix(.60,1.,smoothstep(0.,.55,uv.y));
+        vec2 uv=vUv.xy/vUv.w;
+        vec2 p=seaPoint;
+        vec3 viewDir=normalize(cameraPosition-worldPoint);
+        float distanceToEye=length(cameraPosition-worldPoint);
+        float nearDetail=1.-smoothstep(3.,16.,distanceToEye);
+        vec2 slope=waveSlope(p,vec2(.28,.96),12.,-.85,.37)
+          +waveSlope(p,vec2(-.76,.65),18.,.93,.21)
+          +waveSlope(p,vec2(.91,.41),27.,-1.25,.13)
+          +nearDetail*detail*waveSlope(p,vec2(-.39,.92),48.,1.65,.065);
+        for(int i=0;i<4;i++){
+          float age=wakeAges[i];
+          if(age<4.){
+            vec2 delta=p-wakeCenters[i];
+            float d=length(delta);
+            float front=d-age*.72;
+            float envelope=exp(-front*front*12.)*exp(-age*1.1)*smoothstep(0.,.12,d);
+            slope+=delta/max(d,.001)*cos(front*30.)*envelope*.48;
+          }
+        }
+        vec3 normal=normalize(vec3(-slope.x*.105,1.,slope.y*.105));
+        float fresnel=.045+.955*pow(1.-clamp(dot(normal,viewDir),0.,1.),5.);
+        float distortionStrength=mix(.0014,.006,nearDetail);
+        vec2 distortion=vec2(slope.x,slope.y)*distortionStrength;
+        vec3 reflected=texture2D(tDiffuse,clamp(uv+distortion,.002,.998)).rgb;
+        float reflectivity=mix(.68,.94,fresnel);
+        vec3 outColor=mix(tint*.72,reflected,reflectivity);
+        vec3 lightDir=normalize(vec3(0.,.18,-1.));
+        vec3 halfDir=normalize(lightDir+viewDir);
+        float glint=pow(max(dot(normal,halfDir),0.),72.)*nearDetail;
+        outColor+=glow*glint*.075;
+        outColor*=mix(.65,1.,smoothstep(0.,.55,uv.y));
         gl_FragColor=vec4(outColor,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-      }`,vertexShader:`uniform mat4 textureMatrix; varying vec4 vUv; varying vec2 seaPoint; void main(){seaPoint=position.xy;vUv=textureMatrix*vec4(position,1.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`};
+      }`,vertexShader:`uniform mat4 textureMatrix; varying vec4 vUv; varying vec2 seaPoint; varying vec3 worldPoint; void main(){seaPoint=position.xy;worldPoint=(modelMatrix*vec4(position,1.)).xyz;vUv=textureMatrix*vec4(position,1.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`};
     const ocean=new Reflector(oceanGeo,{textureWidth:768,textureHeight:768,clipBias:.003,shader});
     ocean.rotation.x=-Math.PI/2;scene.add(ocean);
     const waterUniforms=(ocean.material as THREE.ShaderMaterial).uniforms;
@@ -182,19 +216,36 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
     const targetColor=new THREE.Color(latest.current);
     const targetDark=new THREE.Color(),targetMid=new THREE.Color(),targetGlow=new THREE.Color();
     const ray=new THREE.Raycaster(), plane=new THREE.Plane(new THREE.Vector3(0,1,0),0),hit=new THREE.Vector3();
-    let lastWake=-100;
+    let lastWake=-100,wakeIndex=0;
+    const lastWakePoint=new THREE.Vector2();
     const pointer=new THREE.Vector2(),target=new THREE.Vector2();
     let frame=0,visible=true;
-    const move=(event:PointerEvent)=>{if(reduceMotion)return;const r=el.getBoundingClientRect();target.set((event.clientX-r.left)/r.width-.5,(event.clientY-r.top)/r.height-.5);ray.setFromCamera(new THREE.Vector2(target.x*2,-target.y*2),camera);if(ray.ray.intersectPlane(plane,hit)){waterUniforms.wake.value.set(hit.x,-hit.z);lastWake=performance.now()*.001;}};
+    const move=(event:PointerEvent)=>{
+      if(reduceMotion)return;
+      const r=el.getBoundingClientRect();
+      target.set((event.clientX-r.left)/r.width-.5,(event.clientY-r.top)/r.height-.5);
+      ray.setFromCamera(new THREE.Vector2(target.x*2,-target.y*2),camera);
+      if(ray.ray.intersectPlane(plane,hit)&&hit.distanceTo(camera.position)<18){
+        const now=performance.now()*.001;
+        const distance=lastWakePoint.distanceToSquared(new THREE.Vector2(hit.x,-hit.z));
+        if(event.type==="pointerdown"||(now-lastWake>.16&&distance>.035)){
+          waterUniforms.wakeCenters.value[wakeIndex].set(hit.x,-hit.z);
+          wakeTimes[wakeIndex]=now;
+          wakeIndex=(wakeIndex+1)%wakeTimes.length;
+          lastWakePoint.set(hit.x,-hit.z);
+          lastWake=now;
+        }
+      }
+    };
     const leave=()=>target.set(0,0);
     const draw=(ts=0)=>{
       if(!visible)return;
       pointer.lerp(target,.045);
-      const t=reduceMotion?0:ts*.001;
+      const t=reduceMotion?0:(ts||performance.now())*.001;
       const p=palettes[latest.current]||initial, blend=reduceMotion?1:.035;
       surface.color.lerp(targetColor.set(latest.current),blend);
       skyDark.lerp(targetDark.set(p[0]),blend);skyMid.lerp(targetMid.set(p[1]),blend);skyGlow.lerp(targetGlow.set(p[2]),blend);
-      waterUniforms.tint.value.copy(skyMid);waterUniforms.time.value=t;waterUniforms.wakeAge.value=Math.max(0,t-lastWake);haloMat.color.copy(skyGlow);
+      waterUniforms.tint.value.copy(skyMid);waterUniforms.glow.value.copy(skyGlow);waterUniforms.time.value=t;for(let i=0;i<wakeTimes.length;i++)waterUniforms.wakeAges.value[i]=Math.max(0,t-wakeTimes[i]);haloMat.color.copy(skyGlow);
       // Orbit continuously from right to left, keeping all three products in the same 3D scene.
       const selected=HERO_SHAPES.findIndex(item=>item.id===latestShape.current);
       const desired=-selected*spacing;
@@ -228,6 +279,7 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
       const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;
       camera.aspect=w/h;
       mobile=w<768;
+      waterUniforms.detail.value=mobile?.45:1;
       const desktopDistance=Math.max(4.65,4.8/camera.aspect);
       camera.position.set(0,mobile?1.45:1.65,mobile?6.8:desktopDistance);
       camera.fov=mobile?43:38;camera.updateProjectionMatrix();
