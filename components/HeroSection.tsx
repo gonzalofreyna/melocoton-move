@@ -3,7 +3,7 @@
 
 import * as THREE from "three";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
-import { applyCatalogMaterial, createStudioEnvironment, makeRubberRelief, makeSurfaceGrain } from "./mat-studio/studio-rendering";
+import { createStudioEnvironment, makeRubberRelief, makeSurfaceGrain } from "./mat-studio/studio-rendering";
 import { solidColorNames } from "../lib/mat-config";
 import { motion } from "framer-motion";
 import { Swiper, SwiperSlide } from "swiper/react";
@@ -30,7 +30,7 @@ type HeroSlide = {
 };
 
 // An architectural product stage, using the same material and roll model as Crea tu Mat.
-const HERO_COLORS = ["#741D32", "#D5CEBC", "#285D48", "#F2DADD", "#3D3A3B"];
+const HERO_COLORS = ["#3D3A3B", "#741D32", "#D5CEBC", "#285D48", "#F2DADD"];
 
 function MatStage({color, active, reduceMotion}: {color:string;active:boolean;reduceMotion:boolean}) {
   const host = useRef<HTMLDivElement>(null);
@@ -55,9 +55,9 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     const camera=new THREE.PerspectiveCamera(35,1,.03,150);
     const env=createStudioEnvironment(renderer);
     scene.environment=env.texture;
-    scene.environmentIntensity=.7;
-    scene.add(new THREE.HemisphereLight(0xfff7eb,0xb6a99b,1.15));
-    const sun=new THREE.DirectionalLight(0xfff0d8,2.8);
+    scene.environmentIntensity=1.05;
+    scene.add(new THREE.HemisphereLight(0xffffff,0xababb2,.85));
+    const sun=new THREE.DirectionalLight(0xfffaf5,1.65);
     sun.position.set(-3,5,2);
     sun.castShadow=true;
     sun.shadow.mapSize.set(1024,1024);
@@ -65,18 +65,30 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     sun.shadow.normalBias=.004;
     sun.shadow.bias=-.00015;
     scene.add(sun);
-    const rim=new THREE.DirectionalLight(0xffffff,.65);rim.position.set(2,3,-3);scene.add(rim);
+    const rim=new THREE.DirectionalLight(0xffffff,1.15);rim.position.set(2,3,-3);scene.add(rim);
 
     const stage=new THREE.Group();scene.add(stage);
     // A continuous 5 mm laminate, true Bala proportions. Separate PU, rubber and cut edge.
-    const rows=220, cols=24, length=1.82, width=.69, radius=width/2, thickness=.005;
+    const rows=280, cols=48, length=1.82, width=.69, radius=width/2, thickness=.005;
+    // Integrate the tangent along the neutral axis so the folded sheet retains its actual length.
+    const foldProfile=(t:number)=>1.43*Math.exp(-1*((t-.56)/.091)**2)-1.28*Math.exp(-1*((t-.72)/.091)**2)+.48*Math.exp(-1*((t-.87)/.14)**2);
+    const curve:{y:number;z:number;angle:number}[]=[];
+    let cy=0,cz=-length/2;
+    for(let i=0;i<=rows;i++){const t=i/rows,angle=foldProfile(t);if(i>0){const a=foldProfile((i-.5)/rows);cy+=Math.sin(a)*length/rows;cz+=Math.cos(a)*length/rows;}curve.push({y:cy,z:cz,angle});}
+    const centerZ=(curve[0].z+curve[rows].z)/2;
+    const footRadius=.026;
     const positions:number[]=[],uvs:number[]=[],indices:number[]=[];
     for(let side=0;side<2;side++)for(let i=0;i<=rows;i++){
       const z=-length/2+i/rows*length;
       const d=z+length/2;
-      const w=d<radius?Math.sqrt(Math.max(.00000001,radius*radius-(radius-d)**2)):radius;
+      const tail=length-d;
+      const w=d<radius?Math.sqrt(Math.max(.00000001,radius*radius-(radius-d)**2)):tail<footRadius?radius-footRadius+Math.sqrt(Math.max(0,footRadius*footRadius-(footRadius-tail)**2)):radius;
+      const c=curve[i], normalOffset=side===0?thickness/2:-thickness/2;
       for(let j=0;j<=cols;j++){
-        positions.push((j/cols*2-1)*w,side===0?thickness:0,z);
+        const x=(j/cols*2-1)*w;
+        // Small transverse twist makes the highlight diagonal like the reference photograph.
+        const twist=x*.15*Math.exp(-1*((i/rows-.68)/.20)**2);
+        positions.push(x,c.y+twist+normalOffset*Math.cos(c.angle),c.z-centerZ-normalOffset*Math.sin(c.angle));
         uvs.push(j/cols,i/rows);
       }
     }
@@ -98,19 +110,14 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     geo.addGroup(0,topCount,0);geo.addGroup(topCount,bottomCount,1);geo.addGroup(topCount+bottomCount,indices.length-topCount-bottomCount,1);
     const grain=new THREE.CanvasTexture(makeSurfaceGrain());grain.wrapS=grain.wrapT=THREE.RepeatWrapping;grain.repeat.set(5,13);
     const artwork=document.createElement("canvas");artwork.width=512;artwork.height=1360;
-    const ctx=artwork.getContext("2d")!;ctx.fillStyle="#ffffff";ctx.fillRect(0,0,512,1360);ctx.fillStyle="#b1aaa6";ctx.font="30px Georgia";ctx.textAlign="center";ctx.fillText("melocotón",256,220);
-    const print=new THREE.CanvasTexture(artwork);print.colorSpace=THREE.SRGBColorSpace;
-    const surface=new THREE.MeshStandardMaterial({color:latest.current,map:print,roughness:.78,bumpMap:grain,bumpScale:.00016,side:THREE.DoubleSide});
-    applyCatalogMaterial([surface],{value:.72});surfaceRef.current=surface;
+    const ctx=artwork.getContext("2d")!;ctx.fillStyle="#ffffff";ctx.fillRect(0,0,512,1360);ctx.fillStyle="#777777";ctx.font="27px Georgia";ctx.textAlign="left";ctx.fillText("melocotón",48,1255);
+    const print=new THREE.CanvasTexture(artwork);print.colorSpace=THREE.SRGBColorSpace;print.flipY=false;print.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+    const surface=new THREE.MeshPhysicalMaterial({color:latest.current,map:print,roughness:.46,metalness:0,clearcoat:.13,clearcoatRoughness:.48,bumpMap:grain,bumpScale:.00012,side:THREE.DoubleSide});
+    surfaceRef.current=surface;
     const rubberRelief=makeRubberRelief(renderer);
     const rubber=new THREE.MeshStandardMaterial({color:"#34302e",roughness:.96,normalMap:rubberRelief.normal,side:THREE.DoubleSide});
     const mat=new THREE.Mesh(geo,[surface,rubber]);mat.castShadow=true;mat.receiveShadow=true;
-    // Present the full silhouette vertically, with a gentle natural bend instead of a tight roll.
-    const pos=geo.getAttribute("position") as THREE.BufferAttribute;
-    for(let i=0;i<pos.count;i++){
-      const z=pos.getZ(i);pos.setY(i,pos.getY(i)+.085*Math.pow((z+.91)/1.82,4));
-    }
-    geo.computeVertexNormals();
+    // The mesh already contains the natural S-fold with a continuous neutral axis.
     mat.rotation.x=Math.PI/2;stage.add(mat);
     const palettes:Record<string,[string,string,string]>={
       "#741D32":["#241325","#a44d61","#f6aa80"],"#D5CEBC":["#302923","#937e63","#f4ce9d"],"#285D48":["#081e26","#21645d","#8cd5c6"],"#F2DADD":["#35213c","#a36b91","#f7b4bc"],"#3D3A3B":["#111a2b","#43546c","#acb9cd"]
@@ -198,7 +205,6 @@ function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:bool
     <MatStage color={color} active={active} reduceMotion={reduceMotion}/>
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/35"/>
     <div className="pointer-events-none relative z-10 mx-auto mt-[112px] max-w-[90%] text-center md:absolute md:left-[6vw] md:top-32 md:mt-0 md:text-left">
-      <p className="text-[10px] uppercase tracking-[.24em] text-white/80">Melocotón Move · Personalización</p>
       <p className="mt-2 hidden text-sm text-white/80 md:block">Forma · Color · Grabado láser</p>
     </div>
     <div className="relative z-10 mt-auto flex flex-col items-center gap-3 px-5 pb-[calc(112px+env(safe-area-inset-bottom))] text-center md:flex-row md:items-end md:justify-between md:px-[6vw] md:pb-16 md:text-left">
