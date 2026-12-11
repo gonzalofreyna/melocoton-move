@@ -2,7 +2,8 @@
 "use client";
 
 import * as THREE from "three";
-import { applyCatalogMaterial, createStudioEnvironment, deformRoll, makeRubberRelief, makeSurfaceGrain, prepareRoll } from "./mat-studio/studio-rendering";
+import { Reflector } from "three/examples/jsm/objects/Reflector.js";
+import { applyCatalogMaterial, createStudioEnvironment, makeRubberRelief, makeSurfaceGrain } from "./mat-studio/studio-rendering";
 import { solidColorNames } from "../lib/mat-config";
 import { motion } from "framer-motion";
 import { Swiper, SwiperSlide } from "swiper/react";
@@ -37,7 +38,7 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
   const renderRef = useRef<(()=>void)|null>(null);
   const latest = useRef(color);
   const [ready,setReady] = useState(false);
-  useEffect(()=>{ latest.current=color; surfaceRef.current?.color.set(color); if(reduceMotion)renderRef.current?.(); },[color,reduceMotion]);
+  useEffect(()=>{ latest.current=color; if(reduceMotion)renderRef.current?.(); },[color,reduceMotion]);
   useEffect(()=>{
     const el=host.current;
     if(!el||!active)return;
@@ -46,12 +47,12 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     renderer.setClearColor(0,0);
     renderer.outputColorSpace=THREE.SRGBColorSpace;
     renderer.toneMapping=THREE.ACESFilmicToneMapping;
-    renderer.shadowMap.enabled=true;
+    renderer.shadowMap.enabled=false;
     renderer.shadowMap.type=THREE.PCFSoftShadowMap;
     el.appendChild(renderer.domElement);
     renderer.domElement.style.cssText="display:block;width:100%;height:100%";
     const scene=new THREE.Scene();
-    const camera=new THREE.PerspectiveCamera(35,1,.03,40);
+    const camera=new THREE.PerspectiveCamera(35,1,.03,150);
     const env=createStudioEnvironment(renderer);
     scene.environment=env.texture;
     scene.environmentIntensity=.7;
@@ -67,18 +68,6 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     const rim=new THREE.DirectionalLight(0xffffff,.65);rim.position.set(2,3,-3);scene.add(rim);
 
     const stage=new THREE.Group();scene.add(stage);
-    // Travertine plinth, with a thin bevel and natural vein shading.
-    const stone=new THREE.MeshStandardMaterial({color:"#d6c3a8",roughness:.86});
-    stone.onBeforeCompile=shader=>{
-      shader.vertexShader="varying vec3 stonePoint;\n"+shader.vertexShader;
-      shader.vertexShader=shader.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nstonePoint=position;");
-      shader.fragmentShader="varying vec3 stonePoint;\n"+shader.fragmentShader;
-      shader.fragmentShader=shader.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
-        float vein=sin(stonePoint.z*66.+sin(stonePoint.x*7.)*1.6)*.04 + sin(stonePoint.z*137.+stonePoint.x*11.)*.018;
-        diffuseColor.rgb *= .98+vein;`);
-    };
-    const slabGeo=new THREE.CylinderGeometry(1.28,1.31,.14,96);
-    const slab=new THREE.Mesh(slabGeo,stone);slab.position.y=-.07;slab.scale.z=1.1;slab.receiveShadow=true;stage.add(slab);
     // A continuous 5 mm laminate, true Bala proportions. Separate PU, rubber and cut edge.
     const rows=220, cols=24, length=1.82, width=.69, radius=width/2, thickness=.005;
     const positions:number[]=[],uvs:number[]=[],indices:number[]=[];
@@ -116,24 +105,66 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     const rubberRelief=makeRubberRelief(renderer);
     const rubber=new THREE.MeshStandardMaterial({color:"#34302e",roughness:.96,normalMap:rubberRelief.normal,side:THREE.DoubleSide});
     const mat=new THREE.Mesh(geo,[surface,rubber]);mat.castShadow=true;mat.receiveShadow=true;
-    mat.position.y=.004;stage.add(mat);
-    const roll=prepareRoll(mat);deformRoll(roll,.29);
-    // Low-key pool beside the stone, never a duplicated floating product.
-    const poolGeo=new THREE.CircleGeometry(1.65,96);
-    const poolMaterial=new THREE.MeshPhysicalMaterial({color:"#a99b88",roughness:.22,metalness:.19,clearcoat:1,clearcoatRoughness:.19});
-    const waterTime={value:0};
-    poolMaterial.onBeforeCompile=shader=>{shader.uniforms.waterTime=waterTime;shader.fragmentShader="uniform float waterTime;\n"+shader.fragmentShader;shader.fragmentShader=shader.fragmentShader.replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor += .055*sin(gl_FragCoord.x*.075 + sin(gl_FragCoord.y*.045)*2. + waterTime*.6);");};
-    const pool=new THREE.Mesh(poolGeo,poolMaterial);pool.rotation.x=-Math.PI/2;pool.position.y=-.15;pool.receiveShadow=true;scene.add(pool);
+    // Present the full silhouette vertically, with a gentle natural bend instead of a tight roll.
+    const pos=geo.getAttribute("position") as THREE.BufferAttribute;
+    for(let i=0;i<pos.count;i++){
+      const z=pos.getZ(i);pos.setY(i,pos.getY(i)+.085*Math.pow((z+.91)/1.82,4));
+    }
+    geo.computeVertexNormals();
+    mat.rotation.x=Math.PI/2;stage.add(mat);
+    const palettes:Record<string,[string,string,string]>={
+      "#741D32":["#241325","#a44d61","#f6aa80"],"#D5CEBC":["#302923","#937e63","#f4ce9d"],"#285D48":["#081e26","#21645d","#8cd5c6"],"#F2DADD":["#35213c","#a36b91","#f7b4bc"],"#3D3A3B":["#111a2b","#43546c","#acb9cd"]
+    };
+    const initial=palettes[latest.current]||palettes["#741D32"];
+    const skyDark=new THREE.Color(initial[0]),skyMid=new THREE.Color(initial[1]),skyGlow=new THREE.Color(initial[2]);
+    const skyGeo=new THREE.SphereGeometry(65,32,20);
+    const skyMat=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:{dark:{value:skyDark},mid:{value:skyMid},glow:{value:skyGlow}},vertexShader:`varying vec3 vDir;void main(){vDir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,fragmentShader:`varying vec3 vDir;uniform vec3 dark,mid,glow;void main(){vec3 d=normalize(vDir);float h=max(d.y,0.);vec3 c=mix(mid,dark,smoothstep(0.,.42,h));float sun=exp(-pow((d.x)*2.6,2.)-pow((d.y-.025)*5.,2.));c=mix(c,glow,sun*.82);gl_FragColor=vec4(c,1.); #include <colorspace_fragment>
+    }`.replace(" #include","\n#include")});
+    const sky=new THREE.Mesh(skyGeo,skyMat);scene.add(sky);
+    // A genuine reflected camera render, distorted by procedural waves in the sampling shader.
+    const oceanGeo=new THREE.PlaneGeometry(100,100);
+    const shader={uniforms:{color:{value:new THREE.Color()},tDiffuse:{value:null},textureMatrix:{value:new THREE.Matrix4()},time:{value:0},tint:{value:skyMid},wake:{value:new THREE.Vector2(0,0)},wakeAge:{value:100}},fragmentShader:`
+      uniform sampler2D tDiffuse; uniform float time,wakeAge; uniform vec3 tint; uniform vec2 wake;
+      varying vec4 vUv; varying vec2 seaPoint;
+      void main(){
+        vec2 uv=vUv.xy/vUv.w; vec2 p=seaPoint;
+        float d=length(p-wake);
+        float ring=sin(d*32.-wakeAge*6.)*exp(-abs(d-wakeAge*.6)*2.5)*exp(-wakeAge*.65);
+        float wave=sin(p.y*23.+sin(p.x*4.+time*.5)*1.7-time*1.6)+.5*sin(p.y*51.+p.x*8.+time*1.1);
+        vec2 distortion=vec2(sin(p.y*13.+time)*.0025,(wave+ring*2.)*.005);
+        vec3 reflected=texture2D(tDiffuse,clamp(uv+distortion,0.002,.998)).rgb;
+        float glint=pow(max(0.,wave*.58),4.)*.09;
+        vec3 outColor=mix(reflected,tint,.19)+glint;
+        outColor*=mix(.60,1.,smoothstep(0.,.55,uv.y));
+        gl_FragColor=vec4(outColor,1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,vertexShader:`uniform mat4 textureMatrix; varying vec4 vUv; varying vec2 seaPoint; void main(){seaPoint=position.xy;vUv=textureMatrix*vec4(position,1.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`};
+    const ocean=new Reflector(oceanGeo,{textureWidth:768,textureHeight:768,clipBias:.003,shader});
+    ocean.rotation.x=-Math.PI/2;scene.add(ocean);
+    const waterUniforms=ocean.material.uniforms;
+    const haloGeo=new THREE.TorusGeometry(1.05,.008,8,120);
+    const haloMat=new THREE.MeshBasicMaterial({color:skyGlow,transparent:true,opacity:.56});
+    const halo=new THREE.Mesh(haloGeo,haloMat);halo.position.set(0,1.10,-.75);scene.add(halo);
+    const targetColor=new THREE.Color(latest.current);
+    const targetDark=new THREE.Color(),targetMid=new THREE.Color(),targetGlow=new THREE.Color();
+    const ray=new THREE.Raycaster(), plane=new THREE.Plane(new THREE.Vector3(0,1,0),0),hit=new THREE.Vector3();
+    let lastWake=-100;
     const pointer=new THREE.Vector2(),target=new THREE.Vector2();
     let frame=0,visible=true;
-    const move=(event:PointerEvent)=>{if(reduceMotion||event.pointerType!=="mouse")return;const r=el.getBoundingClientRect();target.set((event.clientX-r.left)/r.width-.5,(event.clientY-r.top)/r.height-.5);};
+    const move=(event:PointerEvent)=>{if(reduceMotion)return;const r=el.getBoundingClientRect();target.set((event.clientX-r.left)/r.width-.5,(event.clientY-r.top)/r.height-.5);ray.setFromCamera(new THREE.Vector2(target.x*2,-target.y*2),camera);if(ray.ray.intersectPlane(plane,hit)){waterUniforms.wake.value.set(hit.x,-hit.z);lastWake=performance.now()*.001;}};
     const leave=()=>target.set(0,0);
     const draw=(ts=0)=>{
       if(!visible)return;
       pointer.lerp(target,.045);
-      const t=reduceMotion?0:ts*.001;waterTime.value=t;
-      stage.rotation.y=-.30+pointer.x*.13+Math.sin(t*.28)*.045;
-      camera.lookAt(0,-.015,0);
+      const t=reduceMotion?0:ts*.001;
+      const p=palettes[latest.current]||initial, blend=reduceMotion?1:.035;
+      surface.color.lerp(targetColor.set(latest.current),blend);
+      skyDark.lerp(targetDark.set(p[0]),blend);skyMid.lerp(targetMid.set(p[1]),blend);skyGlow.lerp(targetGlow.set(p[2]),blend);
+      waterUniforms.tint.value.copy(skyMid);waterUniforms.time.value=t;waterUniforms.wakeAge.value=Math.max(0,t-lastWake);haloMat.color.copy(skyGlow);
+      stage.position.y=1.20+Math.sin(t*.95)*.045;
+      stage.rotation.set(pointer.y*.08,-.19+pointer.x*.22, -.13+Math.sin(t*.55)*.025);
+      camera.lookAt(0,1.10,0);
       renderer.render(scene,camera);
     };
     const loop=(ts:number)=>{draw(ts);if(visible&&!reduceMotion)frame=requestAnimationFrame(loop);};
@@ -141,18 +172,18 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     const resize=()=>{
       const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;
       camera.aspect=w/h;
-      const mobile=w<600, distance=Math.max(1, .85/camera.aspect);
-      camera.position.set(1.8*distance,2.45*distance,2.75*distance);
-      camera.fov=mobile?39:34;camera.updateProjectionMatrix();
+      const mobile=w<768;
+      camera.position.set(0,mobile?1.45:1.65,mobile?6.8:4.25);
+      camera.fov=mobile?43:38;camera.updateProjectionMatrix();
       renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,mobile?1.35:1.75));
       renderer.setSize(w,h,false);draw();
     };
     const observer=new ResizeObserver(resize);observer.observe(el);resize();
     const intersection=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;cancelAnimationFrame(frame);if(visible){if(reduceMotion)draw();else frame=requestAnimationFrame(loop);}});intersection.observe(el);
-    el.addEventListener("pointermove",move);el.addEventListener("pointerleave",leave);
+    el.addEventListener("pointermove",move);el.addEventListener("pointerdown",move);el.addEventListener("pointerleave",leave);
     setReady(true);
-    return()=>{cancelAnimationFrame(frame);observer.disconnect();intersection.disconnect();el.removeEventListener("pointermove",move);el.removeEventListener("pointerleave",leave);
-      geo.dispose();slabGeo.dispose();poolGeo.dispose();stone.dispose();poolMaterial.dispose();surface.dispose();rubber.dispose();grain.dispose();print.dispose();rubberRelief.normal.dispose();rubberRelief.albedo.dispose();env.dispose();sun.shadow.dispose();renderer.dispose();renderer.domElement.remove();surfaceRef.current=null;renderRef.current=null;setReady(false);};
+    return()=>{cancelAnimationFrame(frame);observer.disconnect();intersection.disconnect();el.removeEventListener("pointermove",move);el.removeEventListener("pointerdown",move);el.removeEventListener("pointerleave",leave);
+      geo.dispose();oceanGeo.dispose();ocean.dispose();skyGeo.dispose();skyMat.dispose();haloGeo.dispose();haloMat.dispose();surface.dispose();rubber.dispose();grain.dispose();print.dispose();rubberRelief.normal.dispose();rubberRelief.albedo.dispose();env.dispose();sun.shadow.dispose();renderer.dispose();renderer.domElement.remove();surfaceRef.current=null;renderRef.current=null;setReady(false);};
   },[active,reduceMotion]);
   return <div className="absolute inset-0">
     {!ready && <div aria-hidden="true" className="absolute inset-0 flex items-center justify-center"><div className="relative h-[72%] aspect-[69/182] rotate-[25deg] rounded-t-full rounded-b-md shadow-2xl" style={{background:color}}/></div>}
@@ -163,25 +194,25 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
 function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:boolean;reduceMotion:boolean;active:boolean}){
   const [color,setColor]=useState(HERO_COLORS[0]);
   const Heading=isMain?"h1":"h2";
-  return <div className="relative isolate flex h-full w-full flex-col overflow-hidden text-[#332823] md:flex-row md:items-center" style={{background:"linear-gradient(180deg,#655047 0%,#c3ac99 15%,#e9ddcd 30%,#e9ddcd 67%,#d8c6b1 100%)"}}>
-    <div className="relative z-10 flex shrink-0 flex-col items-center px-6 pt-[108px] text-center md:w-[42%] md:items-start md:pl-[7vw] md:pt-24 md:text-left">
-      <p className="mb-2 text-[10px] uppercase tracking-[.24em]">Melocotón Move · Personalización</p>
-      <Heading className="font-display text-[clamp(2.65rem,8vw,6.7rem)] leading-[.94] tracking-[-.045em]">Tu movimiento.<br/><em className="font-normal">Tu esencia.</em></Heading>
-      <p className="mt-3 max-w-[300px] text-sm leading-relaxed md:mt-6 md:text-base">Un mat profesional, creado por ti.</p>
-      <a href={href} className="mt-7 hidden min-h-12 items-center gap-8 rounded-full bg-[#332823] px-7 py-3 text-sm text-white hover:bg-[#741D32] focus-visible:outline focus-visible:outline-offset-4 md:inline-flex">Crea tu Mat <span aria-hidden="true">↗</span></a>
+  return <div className="relative isolate flex h-full w-full flex-col overflow-hidden bg-[#241325] text-white">
+    <MatStage color={color} active={active} reduceMotion={reduceMotion}/>
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/35"/>
+    <div className="pointer-events-none relative z-10 mx-auto mt-[112px] max-w-[90%] text-center md:absolute md:left-[6vw] md:top-32 md:mt-0 md:text-left">
+      <p className="text-[10px] uppercase tracking-[.24em] text-white/80">Melocotón Move · Personalización</p>
+      <p className="mt-2 hidden text-sm text-white/80 md:block">Forma · Color · Grabado láser</p>
     </div>
-    <div className="relative flex min-h-0 flex-1 flex-col items-center md:h-full md:justify-center">
-      <div className="relative min-h-[180px] w-full flex-1 md:min-h-0">
-        <MatStage color={color} active={active} reduceMotion={reduceMotion}/>
+    <div className="relative z-10 mt-auto flex flex-col items-center gap-3 px-5 pb-[calc(112px+env(safe-area-inset-bottom))] text-center md:flex-row md:items-end md:justify-between md:px-[6vw] md:pb-16 md:text-left">
+      <div>
+        <Heading className="font-display text-[clamp(2.2rem,6vw,5.5rem)] leading-[.94] tracking-[-.045em]">Tu movimiento.<br className="hidden md:block"/><em className="font-normal"> Tu esencia.</em></Heading>
+        <p className="mt-2 text-xs text-white/85 sm:text-sm">Un mat profesional, creado por ti.</p>
       </div>
-      <div className="relative z-10 flex shrink-0 flex-col items-center gap-1 pb-1 md:absolute md:bottom-14">
-        <p className="text-[10px] uppercase tracking-[.16em]" aria-live="polite">{solidColorNames[color]} · Bala</p>
+      <div className="flex shrink-0 flex-col items-center gap-1 md:items-end">
+        <p className="text-[10px] uppercase tracking-[.18em] text-white/85" aria-live="polite">{solidColorNames[color]} · Bala</p>
         <div className="swiper-no-swiping flex gap-1" role="group" aria-label="Previsualizar color del mat">
-          {HERO_COLORS.map(item=><button key={item} type="button" aria-label={solidColorNames[item]} aria-pressed={item===color} onClick={()=>setColor(item)} className="flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-offset-2" style={{border:item===color?"1px solid #332823":"1px solid transparent"}}><span className="h-7 w-7 rounded-full border border-black/15" style={{backgroundColor:item}}/></button>)}
+          {HERO_COLORS.map(item=><button key={item} type="button" aria-label={solidColorNames[item]} aria-pressed={item===color} onClick={()=>setColor(item)} className="flex h-10 w-10 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-offset-2" style={{border:item===color?"1px solid white":"1px solid transparent"}}><span className="h-6 w-6 rounded-full border border-white/30" style={{backgroundColor:item}}/></button>)}
         </div>
-        <a href={href} className="inline-flex min-h-12 items-center gap-8 rounded-full bg-[#332823] px-8 py-3 text-sm text-white focus-visible:outline focus-visible:outline-offset-4 md:hidden">Crea tu Mat <span aria-hidden="true">↗</span></a>
+        <a href={href} className="inline-flex min-h-12 items-center gap-8 rounded-full bg-[#fff5e9] px-8 py-3 text-sm font-medium text-[#332823] focus-visible:outline focus-visible:outline-offset-4">Crea tu Mat <span aria-hidden="true">↗</span></a>
       </div>
-      <div className="h-[calc(105px+env(safe-area-inset-bottom))] shrink-0 md:hidden" aria-hidden="true"/>
     </div>
   </div>;
 }
