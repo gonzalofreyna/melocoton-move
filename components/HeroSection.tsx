@@ -110,7 +110,14 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     geo.addGroup(0,topCount,0);geo.addGroup(topCount,bottomCount,1);geo.addGroup(topCount+bottomCount,indices.length-topCount-bottomCount,1);
     const grain=new THREE.CanvasTexture(makeSurfaceGrain());grain.wrapS=grain.wrapT=THREE.RepeatWrapping;grain.repeat.set(5,13);
     const artwork=document.createElement("canvas");artwork.width=512;artwork.height=1360;
-    const ctx=artwork.getContext("2d")!;ctx.fillStyle="#ffffff";ctx.fillRect(0,0,512,1360);ctx.fillStyle="#777777";ctx.font="27px Georgia";ctx.textAlign="left";ctx.fillText("melocotón",48,1255);
+    const ctx=artwork.getContext("2d")!;ctx.fillStyle="#ffffff";ctx.fillRect(0,0,512,1360);// Tone-on-tone engraved peach emblem, centred on the rounded Bala head.
+    ctx.save();
+    ctx.translate(256,178);
+    ctx.scale(.17,.17);
+    ctx.translate(-400,-380);
+    const emblem=new Path2D("M 540 68 C 539 89 525 110 492 119 C 466 126 434 121 397 121 C 245 116 123 211 114 361 C 104 483 198 596 322 635 C 344 641 348 660 362 658 C 375 656 382 643 403 642 C 557 630 680 538 682 381 C 685 258 583 181 456 182 C 331 180 245 249 244 368 L 242 400 C 218 364 218 293 245 246 C 299 153 407 122 512 145 C 632 169 700 248 701 367 C 705 532 589 645 413 674 C 390 676 385 693 362 693 C 339 693 332 675 311 666 C 175 623 95 506 99 375 C 102 212 226 91 393 88 C 454 88 502 113 534 72 Z");
+    ctx.fillStyle="#777777";ctx.fill(emblem);
+    ctx.restore();
     const print=new THREE.CanvasTexture(artwork);print.colorSpace=THREE.SRGBColorSpace;print.flipY=false;print.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
     const surface=new THREE.MeshPhysicalMaterial({color:latest.current,map:print,roughness:.46,metalness:0,clearcoat:.13,clearcoatRoughness:.48,bumpMap:grain,bumpScale:.00012,side:THREE.DoubleSide});
     surfaceRef.current=surface;
