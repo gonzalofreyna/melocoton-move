@@ -215,27 +215,31 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
         vec3 normal=normalize(vec3(-slope.x*.23,1.,slope.y*.29));
         float fresnel=.045+.955*pow(1.-clamp(dot(normal,viewDir),0.,1.),5.);
         vec3 skyDirection=reflect(-viewDir,normal);
-        float horizon=exp(-pow((skyDirection.y-.045)*5.4,2.));
-        float sunColumn=exp(-pow(skyDirection.x*1.65,2.));
-        float distant=smoothstep(8.,38.,distanceToEye);
-        float crest=smoothstep(-.28,.48,slope.y);
-        // Alternating dark troughs and luminous crests stay visible across the
-        // entire waterline, including the low-contrast monochrome palettes.
-        vec3 deep=mix(depthColor,tint,.20);
-        vec3 bright=mix(tint,glow,.83);
-        float illumination=clamp(.12+.60*horizon*(.45+.55*sunColumn)+.32*crest,0.,1.);
-        vec3 water=mix(deep,bright,illumination);
-        float distortionStrength=mix(.0025,.021,nearDetail);
+        // A single broad, low sun sits behind the central mat, aligned with the
+        // existing sky glow. Each tilted facet catches a different part of it.
+        vec3 sunDirection=normalize(vec3(0.,.065,-1.));
+        float alignment=max(dot(skyDirection,sunDirection),0.);
+        float sunlight=pow(alignment,48.);
+        float innerLight=pow(alignment,150.);
+        float horizon=exp(-pow(skyDirection.y*3.6,2.));
+        float distant=smoothstep(9.,42.,distanceToEye);
+        vec3 deep=mix(depthColor,tint,.16);
+        vec3 ambient=mix(deep,tint,.23+.22*horizon);
+        // An anisotropic reflection path widens toward the viewer. No independent
+        // crest stripes: the highlights move with the actual reflected light.
+        float path=exp(-pow(skyDirection.x*2.7,2.));
+        float gloss=clamp(sunlight*.85+innerLight*.65,0.,1.);
+        vec3 water=ambient+glow*(.12*horizon*path+gloss*1.15);
+        float distortionStrength=mix(.0025,.026,nearDetail);
         vec2 distortion=vec2(slope.x*1.25,slope.y)*distortionStrength;
         vec3 reflected=texture2D(tDiffuse,clamp(uv+distortion,.002,.998)).rgb;
-        // Modulate the real reflection by the waves instead of flattening the
-        // surface into a mirror. Keep the horizon coherent with the sky.
-        float reflectivity=mix(.30,.62,fresnel);
+        // Preserve the mat and halo's real reflected silhouettes while allowing
+        // the sun's specular path to dominate the surrounding water.
+        float reflectivity=mix(.30,.57,fresnel);
         vec3 outColor=mix(water,reflected,reflectivity);
-        float contrast=mix(.70,1.19,crest);
-        outColor*=mix(contrast,1.,distant*.55);
-        outColor+=glow*horizon*sunColumn*.13;
-        outColor*=mix(.82,1.,smoothstep(0.,.55,uv.y));
+        outColor+=glow*innerLight*.30;
+        outColor=mix(outColor,reflected,distant*.25);
+        outColor*=mix(.87,1.,smoothstep(0.,.55,uv.y));
         gl_FragColor=vec4(outColor,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
