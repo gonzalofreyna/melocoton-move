@@ -159,10 +159,10 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
     const wakeCenters=Array.from({length:4},()=>new THREE.Vector2());
     const wakeTimes=Array<number>(4).fill(-100);
     const wakeAges=Array<number>(4).fill(100);
-    const shader={uniforms:{color:{value:new THREE.Color()},tDiffuse:{value:null},textureMatrix:{value:new THREE.Matrix4()},time:{value:0},tint:{value:skyMid},glow:{value:skyGlow},wakeCenters:{value:wakeCenters},wakeAges:{value:wakeAges},detail:{value:1}},fragmentShader:`
+    const shader={uniforms:{color:{value:new THREE.Color()},tDiffuse:{value:null},textureMatrix:{value:new THREE.Matrix4()},time:{value:0},tint:{value:skyMid},glow:{value:skyGlow},depthColor:{value:skyDark},wakeCenters:{value:wakeCenters},wakeAges:{value:wakeAges},detail:{value:1}},fragmentShader:`
       uniform sampler2D tDiffuse;
       uniform float time,detail;
-      uniform vec3 tint,glow;
+      uniform vec3 tint,glow,depthColor;
       uniform vec2 wakeCenters[4];
       uniform float wakeAges[4];
       varying vec4 vUv;
@@ -181,7 +181,8 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
       vec2 waveSlope(vec2 p,vec2 direction,float frequency,float phase,float amplitude){
         float a=dot(p,direction)*frequency+phase;
         // A little harmonic asymmetry gives each crest a rounded, flowing shoulder.
-        return direction*(cos(a)+.16*cos(a*2.+.8))*amplitude;
+        float resolved=1.-smoothstep(.6,2.8,fwidth(a));
+        return direction*(cos(a)+.16*cos(a*2.+.8))*amplitude*resolved;
       }
       void main(){
         vec2 uv=vUv.xy/vUv.w;
@@ -190,15 +191,15 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
         float distanceToEye=length(cameraPosition-worldPoint);
         float nearDetail=1.-smoothstep(3.,16.,distanceToEye);
         vec2 drift=vec2(time*.075,-time*.046);
-        vec2 field=p*vec2(.85,1.15)+drift;
+        vec2 field=p*vec2(.65,1.05)+drift;
         vec2 warp=vec2(waterNoise(field),waterNoise(field+vec2(8.3,4.7)))-.5;
-        vec2 q=p+warp*1.3;
+        vec2 q=p+warp*vec2(.9,1.8);
         float variation=.65+.7*waterNoise(p*.57-drift+vec2(3.2,9.1));
         vec2 slope=variation*(
-          waveSlope(q,vec2(.18,.984),5.8,-time*.62,.43)
-          +waveSlope(q+warp*.45,vec2(-.49,.872),9.5,time*.48,.27)
-          +waveSlope(q,vec2(.62,.785),13.7,-time*.76,.15));
-        slope+=nearDetail*detail*waveSlope(q,vec2(-.32,.947),26.,time*.95,.055);
+          waveSlope(q,vec2(.10,.995),7.0,-time*.85,.58)
+          +waveSlope(q+warp*.45,vec2(-.28,.96),12.5,time*.67,.31)
+          +waveSlope(q,vec2(.42,.907),19.0,-time*.96,.17));
+        slope+=nearDetail*detail*waveSlope(q,vec2(-.23,.973),36.,time*1.25,.085);
         for(int i=0;i<4;i++){
           float age=wakeAges[i];
           if(age<4.){
@@ -209,18 +210,32 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
             slope+=delta/max(d,.001)*cos(front*30.)*envelope*.48;
           }
         }
-        vec3 normal=normalize(vec3(-slope.x*.105,1.,slope.y*.105));
+        // Stronger normal variation makes a glossy, curved surface reflect different
+        // parts of the sky even when the planar reflection itself is a smooth gradient.
+        vec3 normal=normalize(vec3(-slope.x*.23,1.,slope.y*.29));
         float fresnel=.045+.955*pow(1.-clamp(dot(normal,viewDir),0.,1.),5.);
-        float distortionStrength=mix(.0018,.009,nearDetail);
-        vec2 distortion=vec2(slope.x,slope.y)*distortionStrength;
+        vec3 skyDirection=reflect(-viewDir,normal);
+        float horizon=exp(-pow((skyDirection.y-.045)*5.4,2.));
+        float sunColumn=exp(-pow(skyDirection.x*1.65,2.));
+        float distant=smoothstep(8.,38.,distanceToEye);
+        float crest=smoothstep(-.28,.48,slope.y);
+        // Alternating dark troughs and luminous crests stay visible across the
+        // entire waterline, including the low-contrast monochrome palettes.
+        vec3 deep=mix(depthColor,tint,.20);
+        vec3 bright=mix(tint,glow,.83);
+        float illumination=clamp(.12+.60*horizon*(.45+.55*sunColumn)+.32*crest,0.,1.);
+        vec3 water=mix(deep,bright,illumination);
+        float distortionStrength=mix(.0025,.021,nearDetail);
+        vec2 distortion=vec2(slope.x*1.25,slope.y)*distortionStrength;
         vec3 reflected=texture2D(tDiffuse,clamp(uv+distortion,.002,.998)).rgb;
-        float reflectivity=mix(.68,.94,fresnel);
-        vec3 outColor=mix(tint*.72,reflected,reflectivity);
-        vec3 lightDir=normalize(vec3(0.,.18,-1.));
-        vec3 halfDir=normalize(lightDir+viewDir);
-        float glint=pow(max(dot(normal,halfDir),0.),42.)*nearDetail;
-        outColor+=glow*glint*.065;
-        outColor*=mix(.65,1.,smoothstep(0.,.55,uv.y));
+        // Modulate the real reflection by the waves instead of flattening the
+        // surface into a mirror. Keep the horizon coherent with the sky.
+        float reflectivity=mix(.30,.62,fresnel);
+        vec3 outColor=mix(water,reflected,reflectivity);
+        float contrast=mix(.70,1.19,crest);
+        outColor*=mix(contrast,1.,distant*.55);
+        outColor+=glow*horizon*sunColumn*.13;
+        outColor*=mix(.82,1.,smoothstep(0.,.55,uv.y));
         gl_FragColor=vec4(outColor,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -263,7 +278,7 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
       const p=palettes[latest.current]||initial, blend=reduceMotion?1:.035;
       surface.color.lerp(targetColor.set(latest.current),blend);
       skyDark.lerp(targetDark.set(p[0]),blend);skyMid.lerp(targetMid.set(p[1]),blend);skyGlow.lerp(targetGlow.set(p[2]),blend);
-      waterUniforms.tint.value.copy(skyMid);waterUniforms.glow.value.copy(skyGlow);waterUniforms.time.value=t;for(let i=0;i<wakeTimes.length;i++)waterUniforms.wakeAges.value[i]=Math.max(0,t-wakeTimes[i]);haloMat.color.copy(skyGlow);
+      waterUniforms.tint.value.copy(skyMid);waterUniforms.glow.value.copy(skyGlow);waterUniforms.depthColor.value.copy(skyDark);waterUniforms.time.value=t;for(let i=0;i<wakeTimes.length;i++)waterUniforms.wakeAges.value[i]=Math.max(0,t-wakeTimes[i]);haloMat.color.copy(skyGlow);
       // Orbit continuously from right to left, keeping all three products in the same 3D scene.
       const selected=HERO_SHAPES.findIndex(item=>item.id===latestShape.current);
       const desired=-selected*spacing;
