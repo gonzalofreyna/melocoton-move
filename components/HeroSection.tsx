@@ -2,6 +2,7 @@
 "use client";
 
 import * as THREE from "three";
+import { applyCatalogMaterial, createStudioEnvironment, deformRoll, makeRubberRelief, makeSurfaceGrain, prepareRoll } from "./mat-studio/studio-rendering";
 import { solidColorNames } from "../lib/mat-config";
 import { motion } from "framer-motion";
 import { Swiper, SwiperSlide } from "swiper/react";
@@ -27,192 +28,162 @@ type HeroSlide = {
   overlay?: { enabled?: boolean; opacity?: number };
 };
 
-// Procedural hero: no external models or textures required.
-function MatOcean({ color, active, reduceMotion }: { color: string; active: boolean; reduceMotion: boolean }) {
-  const host = useRef<HTMLDivElement>(null);
-  const material = useRef<THREE.MeshStandardMaterial | null>(null);
-  const redraw = useRef<(() => void) | null>(null);
-  const [ready, setReady] = useState(false);
-  useEffect(() => { material.current?.color.set(color); if (reduceMotion) redraw.current?.(); }, [color, active, reduceMotion]);
-  useEffect(() => {
-    const el = host.current;
-    if (!el || !active) return;
-    let renderer: THREE.WebGLRenderer;
-    try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "low-power" }); }
-    catch { return; }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-    renderer.setClearColor(0x000000, 0);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    el.appendChild(renderer.domElement);
-    renderer.domElement.style.cssText = "width:100%;height:100%;display:block";
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(37, 1, .1, 120);
-    camera.position.set(0, 2.45, 7.5);
-    camera.lookAt(0, .85, 0);
-    scene.add(new THREE.HemisphereLight(0xffead8, 0x887b99, 2.0));
-    const key = new THREE.DirectionalLight(0xffe2b9, 3.1);
-    key.position.set(-3, 7, 3); scene.add(key);
-    const rim = new THREE.DirectionalLight(0xffb8a5, 2.1);
-    rim.position.set(3, 2, -4); scene.add(rim);
-    const group = new THREE.Group(); scene.add(group);
-    // One continuous sheet with a rounded end and a progressively curled edge.
-    const rows = 100, cols = 24, length = 3.06, halfWidth = .58;
-    const vertices: number[] = [], indices: number[] = [];
-    for (let side = 0; side < 2; side++) {
-      for (let i = 0; i <= rows; i++) {
-        const t = i / rows, distance = t * length;
-        const cap = Math.min(distance, halfWidth);
-        const width = Math.sqrt(Math.max(.00001, halfWidth * halfWidth - (halfWidth - cap) ** 2));
-        const flat = 1.95, r = .43;
-        const angle = Math.max(0, distance - flat) / r;
-        const z = distance <= flat ? distance : flat + r * Math.sin(angle);
-        const y = distance <= flat ? 0 : r * (1 - Math.cos(angle));
-        for (let j = 0; j <= cols; j++) {
-          const thickness = side === 0 ? .012 : -.012;
-          vertices.push((j / cols * 2 - 1) * width, y + thickness * Math.cos(angle), z - 1.1 - thickness * Math.sin(angle));
-        }
-      }
-    }
-    const stride = cols + 1, layer = (rows + 1) * stride;
-    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
-      const a = i * stride + j, b = a + stride;
-      indices.push(a,b,a+1,b,b+1,a+1, a+layer,a+1+layer,b+layer,b+layer,a+1+layer,b+1+layer);
-    }
-    const boundary: number[] = [];
-    for(let j=0;j<=cols;j++) boundary.push(j);
-    for(let i=1;i<=rows;i++) boundary.push(i*stride+cols);
-    for(let j=cols-1;j>=0;j--) boundary.push(rows*stride+j);
-    for(let i=rows-1;i>0;i--) boundary.push(i*stride);
-    const faceCount = indices.length;
-    boundary.forEach((a,i) => { const b=boundary[(i+1)%boundary.length]; indices.push(a,b,a+layer,b,b+layer,a+layer); });
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(vertices,3));
-    geo.setIndex(indices); geo.computeVertexNormals();
-    geo.addGroup(0,faceCount,0); geo.addGroup(faceCount,indices.length-faceCount,1);
-    const surface = new THREE.MeshStandardMaterial({color, roughness:.72, metalness: .02, side: THREE.DoubleSide});
-    material.current = surface;
-    const edge = new THREE.MeshStandardMaterial({ color:0x322724, roughness:.94, side:THREE.DoubleSide });
-    const mesh = new THREE.Mesh(geo,[surface,edge]); group.add(mesh);
-    const mirror = new THREE.Group(); mirror.scale.y = -1; scene.add(mirror);
-    const reflected = new THREE.Mesh(geo,[surface,edge]); mirror.add(reflected);
-    // Fine ring behind the product, echoed underneath the water surface.
-    const ringGeo = new THREE.TorusGeometry(1.85,.012,10,120);
-    const ringMat = new THREE.MeshBasicMaterial({color:0xffd6ad,transparent:true,opacity:.78});
-    const ring = new THREE.Mesh(ringGeo,ringMat); ring.position.set(0,1.9,-2.25); scene.add(ring);
-    const ringReflection = new THREE.Mesh(ringGeo,ringMat); ringReflection.position.set(0,-1.9,-2.25); scene.add(ringReflection);
-    const water = new THREE.ShaderMaterial({
-      transparent:true, depthWrite:false,
-      uniforms:{time:{value:0}, wake:{value:new THREE.Vector2(0,0)}, strength:{value:0}},
-      vertexShader:`varying vec3 world; void main(){world=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);}`,
-      fragmentShader:`varying vec3 world; uniform float time; uniform vec2 wake; uniform float strength;
-        void main(){vec2 p=world.xz; float d=length(p); float w=sin(d*17.-time*1.8)*exp(-d*.6);
-        float r=sin(length(p-wake)*22.-time*4.)*exp(-length(p-wake)*1.3)*strength;
-        float a=sin(p.z*15.+sin(p.x*2.6+time*.5)+time*.7)*.5+sin(p.z*31.-p.x*3.+time)*.25;
-        float lines=pow(max(0.,a+w*.45+r*.7),3.); float far=smoothstep(2.,24.,d);
-        vec3 c=mix(vec3(.43,.29,.32),vec3(.83,.52,.43),far); c+=lines*vec3(.38,.29,.22);
-        gl_FragColor=vec4(c,mix(.44,.96,far)+lines*.13); }`
-    });
-    const waterGeo = new THREE.PlaneGeometry(85,85);
-    const sea = new THREE.Mesh(waterGeo,water); sea.rotation.x=-Math.PI/2; sea.renderOrder=10; scene.add(sea);
-    const pointer = new THREE.Vector2(), target = new THREE.Vector2();
-    const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0,1,0),0), hit = new THREE.Vector3();
-    let wake = 0, frame = 0, visible = true;
-    const move = (event: PointerEvent) => {
-      if(reduceMotion) return;
-      const rect = el.getBoundingClientRect();
-      target.set((event.clientX-rect.left)/rect.width*2-1, -(event.clientY-rect.top)/rect.height*2+1);
-      ray.setFromCamera(target,camera);
-      if(ray.ray.intersectPlane(plane,hit)){water.uniforms.wake.value.set(hit.x,hit.z);wake=1;}
-    };
-    const leave = () => target.set(0,0);
-    const draw = (ts=0) => {
-      if(!visible) return;
-      const t = reduceMotion ? 0 : ts*.001;
-      pointer.lerp(target,.055);
-      group.position.y=.86+Math.sin(t*.8)*.09;
-      group.rotation.set(-.19+pointer.y*.12,-.55+pointer.x*.2,-.22);
-      mirror.position.y=-group.position.y;
-      reflected.rotation.copy(group.rotation);
-      water.uniforms.time.value=t; water.uniforms.strength.value=wake; wake*=.985;
-      renderer.render(scene,camera);
-      if(!reduceMotion) frame=requestAnimationFrame(draw);
-    };
-    redraw.current = () => draw();
-    const resize = () => {
-      const w=el.clientWidth,h=el.clientHeight; if(!w||!h) return;
-      camera.aspect=w/h; camera.position.z=camera.aspect<1 ? 9 : 7.5; camera.updateProjectionMatrix();
-      renderer.setSize(w,h,false); if(reduceMotion) draw();
-    };
-    const observer = new ResizeObserver(resize); observer.observe(el); resize();
-    const intersection = new IntersectionObserver(([entry]) => {
-      visible=entry.isIntersecting;
-      cancelAnimationFrame(frame);
-      if(visible) draw(performance.now());
-    }); intersection.observe(el);
-    el.addEventListener("pointermove",move); el.addEventListener("pointerdown",move); el.addEventListener("pointerleave",leave);
-    setReady(true);
-    return () => {
-      cancelAnimationFrame(frame); observer.disconnect(); intersection.disconnect();
-      el.removeEventListener("pointermove",move); el.removeEventListener("pointerdown",move); el.removeEventListener("pointerleave",leave);
-      geo.dispose(); surface.dispose(); edge.dispose(); ringGeo.dispose(); ringMat.dispose(); waterGeo.dispose(); water.dispose(); renderer.dispose(); renderer.domElement.remove(); material.current=null; redraw.current=null; setReady(false);
-    };
-  // Color is updated independently without rebuilding the renderer.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, reduceMotion]);
-  return <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_45%,#f8b18d_0%,transparent_60%)]" ref={host} aria-hidden="true" style={{opacity:ready?1:0, background:ready?"linear-gradient(180deg,#34243d 0%,#f2aa86 50%,#725063 100%)":"transparent"}} />;
-}
-
+// An architectural product stage, using the same material and roll model as Crea tu Mat.
 const HERO_COLORS = ["#741D32", "#D5CEBC", "#285D48", "#F2DADD", "#3D3A3B"];
 
-function ImmersiveMat({ href, isMain, reduceMotion, active }: { href: string; isMain: boolean; reduceMotion: boolean; active: boolean }) {
-  const [color, setColor] = useState(HERO_COLORS[0]);
-  const [tilt, setTilt] = useState({ x: 0, y: 0 });
-  const Heading = isMain ? "h1" : "h2";
-  return (
-    <div className="relative isolate flex h-full w-full flex-col overflow-hidden bg-[#201d2c] text-[#fff5e9] md:flex-row md:items-center"
-      onPointerMove={(event) => {
-        if (reduceMotion || event.pointerType !== "mouse") return;
-        const rect = event.currentTarget.getBoundingClientRect();
-        setTilt({ x: (event.clientX - rect.left) / rect.width - .5, y: (event.clientY - rect.top) / rect.height - .5 });
-      }}
-      onPointerLeave={() => setTilt({ x: 0, y: 0 })}>
-      <div aria-hidden="true" className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 68% 48%, #f5ad83 0%, transparent 46%), linear-gradient(180deg,#211e35 0%,#81586a 42%,#d79984 58%,#4b3545 100%)" }} />
+function MatStage({color, active, reduceMotion}: {color:string;active:boolean;reduceMotion:boolean}) {
+  const host = useRef<HTMLDivElement>(null);
+  const surfaceRef = useRef<THREE.MeshStandardMaterial|null>(null);
+  const renderRef = useRef<(()=>void)|null>(null);
+  const latest = useRef(color);
+  const [ready,setReady] = useState(false);
+  useEffect(()=>{ latest.current=color; surfaceRef.current?.color.set(color); if(reduceMotion)renderRef.current?.(); },[color,reduceMotion]);
+  useEffect(()=>{
+    const el=host.current;
+    if(!el||!active)return;
+    let renderer:THREE.WebGLRenderer;
+    try { renderer=new THREE.WebGLRenderer({alpha:true,antialias:true,powerPreference:"low-power"}); } catch { return; }
+    renderer.setClearColor(0,0);
+    renderer.outputColorSpace=THREE.SRGBColorSpace;
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled=true;
+    renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+    el.appendChild(renderer.domElement);
+    renderer.domElement.style.cssText="display:block;width:100%;height:100%";
+    const scene=new THREE.Scene();
+    const camera=new THREE.PerspectiveCamera(35,1,.03,40);
+    const env=createStudioEnvironment(renderer);
+    scene.environment=env.texture;
+    scene.environmentIntensity=.7;
+    scene.add(new THREE.HemisphereLight(0xfff7eb,0xb6a99b,1.15));
+    const sun=new THREE.DirectionalLight(0xfff0d8,2.8);
+    sun.position.set(-3,5,2);
+    sun.castShadow=true;
+    sun.shadow.mapSize.set(1024,1024);
+    sun.shadow.camera.left=-2.5;sun.shadow.camera.right=2.5;sun.shadow.camera.top=2.5;sun.shadow.camera.bottom=-2.5;
+    sun.shadow.normalBias=.004;
+    sun.shadow.bias=-.00015;
+    scene.add(sun);
+    const rim=new THREE.DirectionalLight(0xffffff,.65);rim.position.set(2,3,-3);scene.add(rim);
 
-      <div className="relative z-10 flex shrink-0 flex-col items-start px-7 pt-12 sm:px-12 md:w-[47%] md:py-16 md:pl-[7vw]">
-        <motion.div initial={reduceMotion ? false : { opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reduceMotion ? 0 : .8 }}>
-          <p className="mb-3 text-[10px] uppercase tracking-[.28em] text-[#f9e4d6] sm:text-xs">Melocotón Move / Personalización</p>
-          <Heading className="font-display text-[clamp(3.4rem,7vw,7.5rem)] leading-[.89] tracking-[-.055em]">Tu ritual.<br/><em className="font-normal">Tu mat.</em></Heading>
-          <p className="mt-5 max-w-md text-sm leading-relaxed text-[#fff1e5] sm:text-base">Elige tu forma, tu color y un grabado que sea solo tuyo.</p>
-          <a href={href} className="group mt-6 inline-flex min-h-12 items-center gap-6 rounded-full bg-[#fff0e0] px-6 py-3 text-sm font-medium text-[#302823] transition-colors hover:bg-[#f7c5ae] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#302823]">
-            Crea tu Mat <span aria-hidden="true" className="text-xl transition-transform group-hover:translate-x-1">↗</span>
-          </a>
-        </motion.div>
-      </div>
-      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center md:h-full md:w-[53%]">
-        <div className="relative flex min-h-0 w-full flex-1 items-center justify-center" style={{ perspective: "1100px" }}>
-          <span aria-hidden="true" className="absolute font-display text-[clamp(5rem,17vw,18rem)] leading-none tracking-[-.07em] text-white/[.07]">MOVE</span>
-          <motion.div aria-hidden="true" className="relative h-[78%] max-h-[580px] min-h-[140px] aspect-[68/181] origin-center md:h-[88%]" style={{ transformStyle: "preserve-3d" }}
-            animate={{ rotateX: reduceMotion ? 12 : 18 - tilt.y * 15, rotateY: reduceMotion ? -12 : -18 + tilt.x * 24, rotateZ: -21, y: reduceMotion ? 0 : tilt.y * 12 }}
-            transition={{ type: "spring", stiffness: 75, damping: 22 }}>
-            <div className="absolute inset-0 rounded-[999px] bg-[#302823] shadow-[25px_38px_55px_#59483855]" style={{ transform: "translateZ(-5px) translateY(5px)" }} />
-            <div className="absolute inset-0 overflow-hidden rounded-[999px] border border-black/10 transition-colors duration-500" style={{ backgroundColor: color }}>
-              <div className="absolute inset-0 opacity-30" style={{ backgroundImage: "radial-gradient(circle,#0003 .5px,transparent .8px)", backgroundSize: "3px 3px" }} />
-              <div className="absolute inset-0 bg-gradient-to-br from-white/10 via-transparent to-black/10" />
-              <div className="absolute inset-x-0 top-[20%] text-center font-display text-[clamp(.8rem,2vw,2rem)] italic tracking-tight" style={{ color: ["#D5CEBC", "#F2DADD"].includes(color) ? "#302823" : "#f8eee1" }}>make it yours.</div>
-            </div>
-          </motion.div>
-          <MatOcean color={color} active={active} reduceMotion={reduceMotion} />
-          <div className="absolute bottom-2 right-6 hidden text-right text-[10px] uppercase tracking-[.18em] text-[#f9e4d6] sm:block">01 / Bala<br/>182 × 69 cm</div>
-        </div>
-        <div className="relative z-10 mb-12 flex flex-col items-center gap-2 px-4 md:mb-16">
-          <p className="text-[10px] uppercase tracking-[.18em] text-[#f9e4d6]" aria-live="polite">{solidColorNames[color]} · Vista ilustrativa</p>
-          <div className="swiper-no-swiping flex gap-2" role="group" aria-label="Previsualizar color del mat">
-            {HERO_COLORS.map((item) => <button key={item} type="button" aria-label={solidColorNames[item]} aria-pressed={item === color} onClick={() => setColor(item)} className="flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" style={{ border: item === color ? "1px solid #fff0e0" : "1px solid transparent" }}><span className="h-8 w-8 rounded-full border border-black/10" style={{ backgroundColor: item }} /></button>)}
-          </div>
-        </div>
-      </div>
+    const stage=new THREE.Group();scene.add(stage);
+    // Travertine plinth, with a thin bevel and natural vein shading.
+    const stone=new THREE.MeshStandardMaterial({color:"#d6c3a8",roughness:.86});
+    stone.onBeforeCompile=shader=>{
+      shader.vertexShader="varying vec3 stonePoint;\n"+shader.vertexShader;
+      shader.vertexShader=shader.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nstonePoint=position;");
+      shader.fragmentShader="varying vec3 stonePoint;\n"+shader.fragmentShader;
+      shader.fragmentShader=shader.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
+        float vein=sin(stonePoint.z*66.+sin(stonePoint.x*7.)*1.6)*.04 + sin(stonePoint.z*137.+stonePoint.x*11.)*.018;
+        diffuseColor.rgb *= .98+vein;`);
+    };
+    const slabGeo=new THREE.CylinderGeometry(1.28,1.31,.14,96);
+    const slab=new THREE.Mesh(slabGeo,stone);slab.position.y=-.07;slab.scale.z=1.1;slab.receiveShadow=true;stage.add(slab);
+    // A continuous 5 mm laminate, true Bala proportions. Separate PU, rubber and cut edge.
+    const rows=220, cols=24, length=1.82, width=.69, radius=width/2, thickness=.005;
+    const positions:number[]=[],uvs:number[]=[],indices:number[]=[];
+    for(let side=0;side<2;side++)for(let i=0;i<=rows;i++){
+      const z=-length/2+i/rows*length;
+      const d=z+length/2;
+      const w=d<radius?Math.sqrt(Math.max(.00000001,radius*radius-(radius-d)**2)):radius;
+      for(let j=0;j<=cols;j++){
+        positions.push((j/cols*2-1)*w,side===0?thickness:0,z);
+        uvs.push(j/cols,i/rows);
+      }
+    }
+    const stride=cols+1, layer=(rows+1)*stride;
+    for(let i=0;i<rows;i++)for(let j=0;j<cols;j++){const a=i*stride+j,b=a+stride;indices.push(a,b,a+1,b,b+1,a+1);}
+    const topCount=indices.length;
+    for(let i=0;i<rows;i++)for(let j=0;j<cols;j++){const a=i*stride+j+layer,b=a+stride;indices.push(a,a+1,b,b,a+1,b+1);}
+    const bottomCount=indices.length-topCount;
+    const boundary:number[]=[];
+    for(let j=0;j<=cols;j++)boundary.push(j);
+    for(let i=1;i<=rows;i++)boundary.push(i*stride+cols);
+    for(let j=cols-1;j>=0;j--)boundary.push(rows*stride+j);
+    for(let i=rows-1;i>0;i--)boundary.push(i*stride);
+    boundary.forEach((a,i)=>{const b=boundary[(i+1)%boundary.length];indices.push(a,b,a+layer,b,b+layer,a+layer);});
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));
+    geo.setAttribute("uv",new THREE.Float32BufferAttribute(uvs,2));
+    geo.setIndex(indices);geo.computeVertexNormals();
+    geo.addGroup(0,topCount,0);geo.addGroup(topCount,bottomCount,1);geo.addGroup(topCount+bottomCount,indices.length-topCount-bottomCount,1);
+    const grain=new THREE.CanvasTexture(makeSurfaceGrain());grain.wrapS=grain.wrapT=THREE.RepeatWrapping;grain.repeat.set(5,13);
+    const artwork=document.createElement("canvas");artwork.width=512;artwork.height=1360;
+    const ctx=artwork.getContext("2d")!;ctx.fillStyle="#ffffff";ctx.fillRect(0,0,512,1360);ctx.fillStyle="#b1aaa6";ctx.font="30px Georgia";ctx.textAlign="center";ctx.fillText("melocotón",256,220);
+    const print=new THREE.CanvasTexture(artwork);print.colorSpace=THREE.SRGBColorSpace;
+    const surface=new THREE.MeshStandardMaterial({color:latest.current,map:print,roughness:.78,bumpMap:grain,bumpScale:.00016,side:THREE.DoubleSide});
+    applyCatalogMaterial([surface],{value:.72});surfaceRef.current=surface;
+    const rubberRelief=makeRubberRelief(renderer);
+    const rubber=new THREE.MeshStandardMaterial({color:"#34302e",roughness:.96,normalMap:rubberRelief.normal,side:THREE.DoubleSide});
+    const mat=new THREE.Mesh(geo,[surface,rubber]);mat.castShadow=true;mat.receiveShadow=true;
+    mat.position.y=.004;stage.add(mat);
+    const roll=prepareRoll(mat);deformRoll(roll,.29);
+    // Low-key pool beside the stone, never a duplicated floating product.
+    const poolGeo=new THREE.CircleGeometry(1.65,96);
+    const poolMaterial=new THREE.MeshPhysicalMaterial({color:"#a99b88",roughness:.22,metalness:.19,clearcoat:1,clearcoatRoughness:.19});
+    const waterTime={value:0};
+    poolMaterial.onBeforeCompile=shader=>{shader.uniforms.waterTime=waterTime;shader.fragmentShader="uniform float waterTime;\n"+shader.fragmentShader;shader.fragmentShader=shader.fragmentShader.replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor += .055*sin(gl_FragCoord.x*.075 + sin(gl_FragCoord.y*.045)*2. + waterTime*.6);");};
+    const pool=new THREE.Mesh(poolGeo,poolMaterial);pool.rotation.x=-Math.PI/2;pool.position.y=-.15;pool.receiveShadow=true;scene.add(pool);
+    const pointer=new THREE.Vector2(),target=new THREE.Vector2();
+    let frame=0,visible=true;
+    const move=(event:PointerEvent)=>{if(reduceMotion||event.pointerType!=="mouse")return;const r=el.getBoundingClientRect();target.set((event.clientX-r.left)/r.width-.5,(event.clientY-r.top)/r.height-.5);};
+    const leave=()=>target.set(0,0);
+    const draw=(ts=0)=>{
+      if(!visible)return;
+      pointer.lerp(target,.045);
+      const t=reduceMotion?0:ts*.001;waterTime.value=t;
+      stage.rotation.y=-.30+pointer.x*.13+Math.sin(t*.28)*.045;
+      camera.lookAt(0,-.015,0);
+      renderer.render(scene,camera);
+    };
+    const loop=(ts:number)=>{draw(ts);if(visible&&!reduceMotion)frame=requestAnimationFrame(loop);};
+    renderRef.current=()=>draw();
+    const resize=()=>{
+      const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;
+      camera.aspect=w/h;
+      const mobile=w<600, distance=Math.max(1, .85/camera.aspect);
+      camera.position.set(1.8*distance,2.45*distance,2.75*distance);
+      camera.fov=mobile?39:34;camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,mobile?1.35:1.75));
+      renderer.setSize(w,h,false);draw();
+    };
+    const observer=new ResizeObserver(resize);observer.observe(el);resize();
+    const intersection=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;cancelAnimationFrame(frame);if(visible){if(reduceMotion)draw();else frame=requestAnimationFrame(loop);}});intersection.observe(el);
+    el.addEventListener("pointermove",move);el.addEventListener("pointerleave",leave);
+    setReady(true);
+    return()=>{cancelAnimationFrame(frame);observer.disconnect();intersection.disconnect();el.removeEventListener("pointermove",move);el.removeEventListener("pointerleave",leave);
+      geo.dispose();slabGeo.dispose();poolGeo.dispose();stone.dispose();poolMaterial.dispose();surface.dispose();rubber.dispose();grain.dispose();print.dispose();rubberRelief.normal.dispose();rubberRelief.albedo.dispose();env.dispose();sun.shadow.dispose();renderer.dispose();renderer.domElement.remove();surfaceRef.current=null;renderRef.current=null;setReady(false);};
+  },[active,reduceMotion]);
+  return <div className="absolute inset-0">
+    {!ready && <div aria-hidden="true" className="absolute inset-0 flex items-center justify-center"><div className="relative h-[72%] aspect-[69/182] rotate-[25deg] rounded-t-full rounded-b-md shadow-2xl" style={{background:color}}/></div>}
+    <div ref={host} className="absolute inset-0" aria-hidden="true"/>
+  </div>;
+}
+
+function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:boolean;reduceMotion:boolean;active:boolean}){
+  const [color,setColor]=useState(HERO_COLORS[0]);
+  const Heading=isMain?"h1":"h2";
+  return <div className="relative isolate flex h-full w-full flex-col overflow-hidden text-[#332823] md:flex-row md:items-center" style={{background:"linear-gradient(180deg,#655047 0%,#c3ac99 15%,#e9ddcd 30%,#e9ddcd 67%,#d8c6b1 100%)"}}>
+    <div className="relative z-10 flex shrink-0 flex-col items-center px-6 pt-[108px] text-center md:w-[42%] md:items-start md:pl-[7vw] md:pt-24 md:text-left">
+      <p className="mb-2 text-[10px] uppercase tracking-[.24em]">Melocotón Move · Personalización</p>
+      <Heading className="font-display text-[clamp(2.65rem,8vw,6.7rem)] leading-[.94] tracking-[-.045em]">Tu movimiento.<br/><em className="font-normal">Tu esencia.</em></Heading>
+      <p className="mt-3 max-w-[300px] text-sm leading-relaxed md:mt-6 md:text-base">Un mat profesional, creado por ti.</p>
+      <a href={href} className="mt-7 hidden min-h-12 items-center gap-8 rounded-full bg-[#332823] px-7 py-3 text-sm text-white hover:bg-[#741D32] focus-visible:outline focus-visible:outline-offset-4 md:inline-flex">Crea tu Mat <span aria-hidden="true">↗</span></a>
     </div>
-  );
+    <div className="relative flex min-h-0 flex-1 flex-col items-center md:h-full md:justify-center">
+      <div className="relative min-h-[180px] w-full flex-1 md:min-h-0">
+        <MatStage color={color} active={active} reduceMotion={reduceMotion}/>
+      </div>
+      <div className="relative z-10 flex shrink-0 flex-col items-center gap-1 pb-1 md:absolute md:bottom-14">
+        <p className="text-[10px] uppercase tracking-[.16em]" aria-live="polite">{solidColorNames[color]} · Bala</p>
+        <div className="swiper-no-swiping flex gap-1" role="group" aria-label="Previsualizar color del mat">
+          {HERO_COLORS.map(item=><button key={item} type="button" aria-label={solidColorNames[item]} aria-pressed={item===color} onClick={()=>setColor(item)} className="flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-offset-2" style={{border:item===color?"1px solid #332823":"1px solid transparent"}}><span className="h-7 w-7 rounded-full border border-black/15" style={{backgroundColor:item}}/></button>)}
+        </div>
+        <a href={href} className="inline-flex min-h-12 items-center gap-8 rounded-full bg-[#332823] px-8 py-3 text-sm text-white focus-visible:outline focus-visible:outline-offset-4 md:hidden">Crea tu Mat <span aria-hidden="true">↗</span></a>
+      </div>
+      <div className="h-[calc(105px+env(safe-area-inset-bottom))] shrink-0 md:hidden" aria-hidden="true"/>
+    </div>
+  </div>;
 }
 
 export default function HeroSection() {
@@ -276,7 +247,7 @@ export default function HeroSection() {
   }
 
   return (
-    <section ref={heroRef} aria-label="Hero de Melocotón Move" className="melocoton-hero relative isolate w-full h-[100svh] min-h-[580px] overflow-hidden bg-brand-ink sm:h-[100vh] sm:min-h-[650px]">
+    <section ref={heroRef} aria-label="Hero de Melocotón Move" className="melocoton-hero relative isolate w-full h-[100svh] min-h-[660px] overflow-hidden bg-brand-ink sm:h-[100vh] sm:min-h-[650px]">
       {mainTitleIndex === -1 && (
         <h1 className="sr-only">Melocotón Move: tapetes de yoga y Pilates en México</h1>
       )}
