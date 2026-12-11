@@ -156,7 +156,7 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
       }`,vertexShader:`uniform mat4 textureMatrix; varying vec4 vUv; varying vec2 seaPoint; void main(){seaPoint=position.xy;vUv=textureMatrix*vec4(position,1.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`};
     const ocean=new Reflector(oceanGeo,{textureWidth:768,textureHeight:768,clipBias:.003,shader});
     ocean.rotation.x=-Math.PI/2;scene.add(ocean);
-    const waterUniforms=ocean.material.uniforms;
+    const waterUniforms=(ocean.material as THREE.ShaderMaterial).uniforms;
     const haloGeo=new THREE.TorusGeometry(1.05,.008,8,120);
     const haloMat=new THREE.MeshBasicMaterial({color:skyGlow,transparent:true,opacity:.56});
     const halo=new THREE.Mesh(haloGeo,haloMat);halo.position.set(0,1.10,-.75);scene.add(halo);
