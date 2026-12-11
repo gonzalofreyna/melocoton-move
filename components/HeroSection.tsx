@@ -141,6 +141,8 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
       return {id,index,geometry,group};
     });
     let mobile=false;
+    const spacing=2*Math.PI/3;
+    let carouselAngle=-HERO_SHAPES.findIndex(item=>item.id===latestShape.current)*spacing;
     const palettes:Record<string,[string,string,string]>={
       "#741D32":["#241325","#a44d61","#f6aa80"],"#D5CEBC":["#302923","#937e63","#f4ce9d"],"#285D48":["#081e26","#21645d","#8cd5c6"],"#F2DADD":["#35213c","#a36b91","#f7b4bc"],"#3D3A3B":["#111a2b","#43546c","#acb9cd"]
     };
@@ -191,12 +193,19 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
       surface.color.lerp(targetColor.set(latest.current),blend);
       skyDark.lerp(targetDark.set(p[0]),blend);skyMid.lerp(targetMid.set(p[1]),blend);skyGlow.lerp(targetGlow.set(p[2]),blend);
       waterUniforms.tint.value.copy(skyMid);waterUniforms.time.value=t;waterUniforms.wakeAge.value=Math.max(0,t-lastWake);haloMat.color.copy(skyGlow);
-      for(const {id,index,group} of mats){
-        const center=id==="bala", offset=index-1;
-        group.visible=!mobile||id===latestShape.current;
-        group.position.set(mobile?0:offset*.94,1.20+Math.sin(t*.95+index*.85)*.045-(mobile||center?0:.055),mobile||center?0:-.40);
-        group.scale.setScalar(mobile||center?1:.88);
-        group.rotation.set(pointer.y*.08,-.19+pointer.x*.22+(mobile?0:-offset*.13),-.13+Math.sin(t*.55+index*.7)*.025+(mobile?0:offset*.09));
+      // Orbit continuously from right to left, keeping all three products in the same 3D scene.
+      const selected=HERO_SHAPES.findIndex(item=>item.id===latestShape.current);
+      const desired=-selected*spacing;
+      const remaining=Math.atan2(Math.sin(desired-carouselAngle),Math.cos(desired-carouselAngle));
+      carouselAngle+=reduceMotion?remaining:remaining*.085;
+      for(const {index,group} of mats){
+        const angle=carouselAngle+index*spacing;
+        const front=(Math.cos(angle)+1)/2;
+        const side=Math.sin(angle);
+        group.visible=true;
+        group.position.set(side*(mobile?.76:1.16),1.23+Math.sin(t*.95+index*.85)*.035-(1-front)*.09,-(1-front)*(mobile?.82:.95));
+        group.scale.setScalar(.69+.31*front);
+        group.rotation.set(pointer.y*.08,-.19+pointer.x*.18-side*.18,-.10+Math.sin(t*.55+index*.7)*.018+side*.10);
       }
       camera.lookAt(0,mobile?.92:1.10,0);
       renderer.render(scene,camera);
@@ -220,7 +229,7 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
     return()=>{cancelAnimationFrame(frame);observer.disconnect();intersection.disconnect();el.removeEventListener("pointermove",move);el.removeEventListener("pointerdown",move);el.removeEventListener("pointerleave",leave);
       mats.forEach(({geometry})=>geometry.dispose());oceanGeo.dispose();ocean.dispose();skyGeo.dispose();skyMat.dispose();haloGeo.dispose();haloMat.dispose();surface.dispose();rubber.dispose();grain.dispose();print.dispose();rubberRelief.normal.dispose();rubberRelief.albedo.dispose();env.dispose();sun.shadow.dispose();renderer.dispose();renderer.domElement.remove();surfaceRef.current=null;renderRef.current=null;setReady(false);};
   },[active,reduceMotion]);
-  return <div className="swiper-no-swiping absolute inset-0" onTouchStart={e=>{touchStart.current=e.touches[0]?.clientX??null;}} onTouchEnd={e=>{const start=touchStart.current;touchStart.current=null;if(start===null||window.innerWidth>=768)return;const delta=(e.changedTouches[0]?.clientX??start)-start;if(Math.abs(delta)<45)return;const index=HERO_SHAPES.findIndex(item=>item.id===shape);onShapeChange(HERO_SHAPES[(index+(delta<0?1:2))%3].id);}}>
+  return <div className="swiper-no-swiping absolute inset-0" onTouchStart={e=>{touchStart.current=e.touches[0]?.clientX??null;}} onTouchEnd={e=>{const start=touchStart.current;touchStart.current=null;if(start===null)return;const delta=(e.changedTouches[0]?.clientX??start)-start;if(Math.abs(delta)<45)return;const index=HERO_SHAPES.findIndex(item=>item.id===shape);onShapeChange(HERO_SHAPES[(index+(delta<0?1:2))%3].id);}}>
     {!ready && <div aria-hidden="true" className="absolute inset-0 flex items-center justify-center"><div className="relative h-[72%] aspect-[69/182] rotate-[25deg] shadow-2xl" style={{background:color,borderRadius:shape==="capsula"?"999px":shape==="bala"?"999px 999px 12px 12px":"12px"}}/></div>}
     <div ref={host} className="absolute inset-0" aria-hidden="true"/>
   </div>;
@@ -229,6 +238,12 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
 function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:boolean;reduceMotion:boolean;active:boolean}){
   const [color,setColor]=useState(HERO_COLORS[0]);
   const [shape,setShape]=useState<MatShape>("bala");
+  const [paused,setPaused]=useState(false);
+  useEffect(()=>{
+    if(!active||reduceMotion||paused)return;
+    const timer=window.setInterval(()=>setShape(current=>HERO_SHAPES[(HERO_SHAPES.findIndex(item=>item.id===current)+1)%3].id),2000);
+    return ()=>window.clearInterval(timer);
+  },[active,reduceMotion,paused]);
   const Heading=isMain?"h1":"h2";
   return <div className="relative isolate flex h-full w-full flex-col overflow-hidden bg-[#241325] text-white">
     <MatStage color={color} shape={shape} onShapeChange={setShape} active={active} reduceMotion={reduceMotion}/>
@@ -242,9 +257,12 @@ function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:bool
         <p className="mt-2 text-xs text-white/85 sm:text-sm">Un mat profesional, creado por ti.</p>
       </div>
       <div className="flex shrink-0 flex-col items-center gap-1 md:items-end">
-        <p className="text-[10px] uppercase tracking-[.18em] text-white/85" aria-live="polite">{solidColorNames[color]} <span className="md:hidden">· {HERO_SHAPES.find(item=>item.id===shape)?.label}</span><span className="hidden md:inline">· 3 formas</span></p>
-        <div className="swiper-no-swiping flex gap-1 md:hidden" role="group" aria-label="Elegir forma del mat">
-          {HERO_SHAPES.map(item=><button key={item.id} type="button" aria-pressed={item.id===shape} onClick={()=>setShape(item.id)} className="min-h-9 rounded-full border px-3 text-xs transition-colors" style={{borderColor:item.id===shape?"white":"#ffffff44",background:item.id===shape?"#ffffff22":"transparent"}}>{item.label}</button>)}
+        <p className="text-[10px] uppercase tracking-[.18em] text-white/85" aria-live={paused||reduceMotion?"polite":"off"}>{solidColorNames[color]} · {HERO_SHAPES.find(item=>item.id===shape)?.label}</p>
+        <div className="swiper-no-swiping flex items-center gap-3">
+          <button type="button" aria-label="Ver forma anterior" onClick={()=>setShape(current=>HERO_SHAPES[(HERO_SHAPES.findIndex(item=>item.id===current)+2)%3].id)} className="min-h-8 px-2 text-white/80 hover:text-white">‹</button>
+          {HERO_SHAPES.map(item=><span key={item.id} aria-hidden="true" className="h-1.5 w-1.5 rounded-full transition-colors" style={{backgroundColor:item.id===shape?"white":"#ffffff44"}}/>)}
+          <button type="button" aria-label="Ver forma siguiente" onClick={()=>setShape(current=>HERO_SHAPES[(HERO_SHAPES.findIndex(item=>item.id===current)+1)%3].id)} className="min-h-8 px-2 text-white/80 hover:text-white">›</button>
+          {!reduceMotion&&<button type="button" aria-label={paused?"Reproducir carrusel":"Pausar carrusel"} onClick={()=>setPaused(value=>!value)} className="min-h-8 px-2 text-xs text-white/80">{paused?"▶":"Ⅱ"}</button>}
         </div>
         <div className="swiper-no-swiping flex gap-1" role="group" aria-label="Previsualizar color del mat">
           {HERO_COLORS.map(item=><button key={item} type="button" aria-label={solidColorNames[item]} aria-pressed={item===color} onClick={()=>setColor(item)} className="flex h-10 w-10 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-offset-2" style={{border:item===color?"1px solid white":"1px solid transparent"}}><span className="h-6 w-6 rounded-full border border-white/30" style={{backgroundColor:item}}/></button>)}
