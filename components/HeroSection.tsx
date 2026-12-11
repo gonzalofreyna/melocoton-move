@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import { createStudioEnvironment, makeRubberRelief, makeSurfaceGrain } from "./mat-studio/studio-rendering";
-import { solidColorNames } from "../lib/mat-config";
+import { MAT_DIMENSIONS, type MatShape, solidColorNames } from "../lib/mat-config";
 import { motion } from "framer-motion";
 import { Swiper, SwiperSlide } from "swiper/react";
 import { Autoplay, Pagination } from "swiper/modules";
@@ -32,11 +32,16 @@ type HeroSlide = {
 // An architectural product stage, using the same material and roll model as Crea tu Mat.
 const HERO_COLORS = ["#3D3A3B", "#741D32", "#D5CEBC", "#285D48", "#F2DADD"];
 
-function MatStage({color, active, reduceMotion}: {color:string;active:boolean;reduceMotion:boolean}) {
+const HERO_SHAPES: {id:MatShape;label:string}[] = [{id:"capsula",label:"Cápsula"},{id:"bala",label:"Bala"},{id:"clasico",label:"Clásico"}];
+
+function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:string;shape:MatShape;onShapeChange:(shape:MatShape)=>void;active:boolean;reduceMotion:boolean}) {
   const host = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<THREE.MeshStandardMaterial|null>(null);
   const renderRef = useRef<(()=>void)|null>(null);
   const latest = useRef(color);
+  const latestShape = useRef(shape);
+  const touchStart = useRef<number|null>(null);
+  useEffect(()=>{latestShape.current=shape;renderRef.current?.();},[shape]);
   const [ready,setReady] = useState(false);
   useEffect(()=>{ latest.current=color; if(reduceMotion)renderRef.current?.(); },[color,reduceMotion]);
   useEffect(()=>{
@@ -68,21 +73,24 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     const rim=new THREE.DirectionalLight(0xffffff,1.15);rim.position.set(2,3,-3);scene.add(rim);
 
     const stage=new THREE.Group();scene.add(stage);
-    // A continuous 5 mm laminate, true Bala proportions. Separate PU, rubber and cut edge.
-    const rows=280, cols=48, length=1.82, width=.69, radius=width/2, thickness=.005;
+    // Same continuous S-fold for all three catalog shapes, using their actual dimensions.
+    const makeGeometry=(shape:MatShape)=>{
+    const dimensions=MAT_DIMENSIONS[shape];
+    const rows=280, cols=48, length=dimensions.height/100, width=dimensions.width/100, radius=width/2, thickness=.005;
     // Integrate the tangent along the neutral axis so the folded sheet retains its actual length.
     const foldProfile=(t:number)=>1.43*Math.exp(-1*((t-.56)/.091)**2)-1.28*Math.exp(-1*((t-.72)/.091)**2)+.48*Math.exp(-1*((t-.87)/.14)**2);
     const curve:{y:number;z:number;angle:number}[]=[];
     let cy=0,cz=-length/2;
     for(let i=0;i<=rows;i++){const t=i/rows,angle=foldProfile(t);if(i>0){const a=foldProfile((i-.5)/rows);cy+=Math.sin(a)*length/rows;cz+=Math.cos(a)*length/rows;}curve.push({y:cy,z:cz,angle});}
     const centerZ=(curve[0].z+curve[rows].z)/2;
-    const footRadius=.026;
+    const headRadius=shape==="clasico"?.026:radius;
+    const footRadius=shape==="capsula"?radius:.026;
     const positions:number[]=[],uvs:number[]=[],indices:number[]=[];
     for(let side=0;side<2;side++)for(let i=0;i<=rows;i++){
       const z=-length/2+i/rows*length;
       const d=z+length/2;
       const tail=length-d;
-      const w=d<radius?Math.sqrt(Math.max(.00000001,radius*radius-(radius-d)**2)):tail<footRadius?radius-footRadius+Math.sqrt(Math.max(0,footRadius*footRadius-(footRadius-tail)**2)):radius;
+      const w=d<headRadius?radius-headRadius+Math.sqrt(Math.max(.00000001,headRadius*headRadius-(headRadius-d)**2)):tail<footRadius?radius-footRadius+Math.sqrt(Math.max(.00000001,footRadius*footRadius-(footRadius-tail)**2)):radius;
       const c=curve[i], normalOffset=side===0?thickness/2:-thickness/2;
       for(let j=0;j<=cols;j++){
         const x=(j/cols*2-1)*w;
@@ -108,6 +116,8 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     geo.setAttribute("uv",new THREE.Float32BufferAttribute(uvs,2));
     geo.setIndex(indices);geo.computeVertexNormals();
     geo.addGroup(0,topCount,0);geo.addGroup(topCount,bottomCount,1);geo.addGroup(topCount+bottomCount,indices.length-topCount-bottomCount,1);
+    return geo;
+    };
     const grain=new THREE.CanvasTexture(makeSurfaceGrain());grain.wrapS=grain.wrapT=THREE.RepeatWrapping;grain.repeat.set(5,13);
     const artwork=document.createElement("canvas");artwork.width=512;artwork.height=1360;
     const ctx=artwork.getContext("2d")!;ctx.fillStyle="#ffffff";ctx.fillRect(0,0,512,1360);// Tone-on-tone engraved peach emblem, centred on the rounded Bala head.
@@ -123,9 +133,14 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     surfaceRef.current=surface;
     const rubberRelief=makeRubberRelief(renderer);
     const rubber=new THREE.MeshStandardMaterial({color:"#34302e",roughness:.96,normalMap:rubberRelief.normal,side:THREE.DoubleSide});
-    const mat=new THREE.Mesh(geo,[surface,rubber]);mat.castShadow=true;mat.receiveShadow=true;
-    // The mesh already contains the natural S-fold with a continuous neutral axis.
-    mat.rotation.x=Math.PI/2;stage.add(mat);
+    const mats=HERO_SHAPES.map(({id},index)=>{
+      const geometry=makeGeometry(id);
+      const mat=new THREE.Mesh(geometry,[surface,rubber]);
+      mat.rotation.x=Math.PI/2;
+      const group=new THREE.Group();group.add(mat);stage.add(group);
+      return {id,index,geometry,group};
+    });
+    let mobile=false;
     const palettes:Record<string,[string,string,string]>={
       "#741D32":["#241325","#a44d61","#f6aa80"],"#D5CEBC":["#302923","#937e63","#f4ce9d"],"#285D48":["#081e26","#21645d","#8cd5c6"],"#F2DADD":["#35213c","#a36b91","#f7b4bc"],"#3D3A3B":["#111a2b","#43546c","#acb9cd"]
     };
@@ -176,9 +191,14 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
       surface.color.lerp(targetColor.set(latest.current),blend);
       skyDark.lerp(targetDark.set(p[0]),blend);skyMid.lerp(targetMid.set(p[1]),blend);skyGlow.lerp(targetGlow.set(p[2]),blend);
       waterUniforms.tint.value.copy(skyMid);waterUniforms.time.value=t;waterUniforms.wakeAge.value=Math.max(0,t-lastWake);haloMat.color.copy(skyGlow);
-      stage.position.y=1.20+Math.sin(t*.95)*.045;
-      stage.rotation.set(pointer.y*.08,-.19+pointer.x*.22, -.13+Math.sin(t*.55)*.025);
-      camera.lookAt(0,1.10,0);
+      for(const {id,index,group} of mats){
+        const center=id==="bala", offset=index-1;
+        group.visible=!mobile||id===latestShape.current;
+        group.position.set(mobile?0:offset*.94,1.20+Math.sin(t*.95+index*.85)*.045-(mobile||center?0:.055),mobile||center?0:-.40);
+        group.scale.setScalar(mobile||center?1:.88);
+        group.rotation.set(pointer.y*.08,-.19+pointer.x*.22+(mobile?0:-offset*.13),-.13+Math.sin(t*.55+index*.7)*.025+(mobile?0:offset*.09));
+      }
+      camera.lookAt(0,mobile?.92:1.10,0);
       renderer.render(scene,camera);
     };
     const loop=(ts:number)=>{draw(ts);if(visible&&!reduceMotion)frame=requestAnimationFrame(loop);};
@@ -186,8 +206,9 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     const resize=()=>{
       const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;
       camera.aspect=w/h;
-      const mobile=w<768;
-      camera.position.set(0,mobile?1.45:1.65,mobile?6.8:4.25);
+      mobile=w<768;
+      const desktopDistance=Math.max(4.65,4.8/camera.aspect);
+      camera.position.set(0,mobile?1.45:1.65,mobile?6.8:desktopDistance);
       camera.fov=mobile?43:38;camera.updateProjectionMatrix();
       renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,mobile?1.35:1.75));
       renderer.setSize(w,h,false);draw();
@@ -197,19 +218,20 @@ function MatStage({color, active, reduceMotion}: {color:string;active:boolean;re
     el.addEventListener("pointermove",move);el.addEventListener("pointerdown",move);el.addEventListener("pointerleave",leave);
     setReady(true);
     return()=>{cancelAnimationFrame(frame);observer.disconnect();intersection.disconnect();el.removeEventListener("pointermove",move);el.removeEventListener("pointerdown",move);el.removeEventListener("pointerleave",leave);
-      geo.dispose();oceanGeo.dispose();ocean.dispose();skyGeo.dispose();skyMat.dispose();haloGeo.dispose();haloMat.dispose();surface.dispose();rubber.dispose();grain.dispose();print.dispose();rubberRelief.normal.dispose();rubberRelief.albedo.dispose();env.dispose();sun.shadow.dispose();renderer.dispose();renderer.domElement.remove();surfaceRef.current=null;renderRef.current=null;setReady(false);};
+      mats.forEach(({geometry})=>geometry.dispose());oceanGeo.dispose();ocean.dispose();skyGeo.dispose();skyMat.dispose();haloGeo.dispose();haloMat.dispose();surface.dispose();rubber.dispose();grain.dispose();print.dispose();rubberRelief.normal.dispose();rubberRelief.albedo.dispose();env.dispose();sun.shadow.dispose();renderer.dispose();renderer.domElement.remove();surfaceRef.current=null;renderRef.current=null;setReady(false);};
   },[active,reduceMotion]);
-  return <div className="absolute inset-0">
-    {!ready && <div aria-hidden="true" className="absolute inset-0 flex items-center justify-center"><div className="relative h-[72%] aspect-[69/182] rotate-[25deg] rounded-t-full rounded-b-md shadow-2xl" style={{background:color}}/></div>}
+  return <div className="swiper-no-swiping absolute inset-0" onTouchStart={e=>{touchStart.current=e.touches[0]?.clientX??null;}} onTouchEnd={e=>{const start=touchStart.current;touchStart.current=null;if(start===null||window.innerWidth>=768)return;const delta=(e.changedTouches[0]?.clientX??start)-start;if(Math.abs(delta)<45)return;const index=HERO_SHAPES.findIndex(item=>item.id===shape);onShapeChange(HERO_SHAPES[(index+(delta<0?1:2))%3].id);}}>
+    {!ready && <div aria-hidden="true" className="absolute inset-0 flex items-center justify-center"><div className="relative h-[72%] aspect-[69/182] rotate-[25deg] shadow-2xl" style={{background:color,borderRadius:shape==="capsula"?"999px":shape==="bala"?"999px 999px 12px 12px":"12px"}}/></div>}
     <div ref={host} className="absolute inset-0" aria-hidden="true"/>
   </div>;
 }
 
 function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:boolean;reduceMotion:boolean;active:boolean}){
   const [color,setColor]=useState(HERO_COLORS[0]);
+  const [shape,setShape]=useState<MatShape>("bala");
   const Heading=isMain?"h1":"h2";
   return <div className="relative isolate flex h-full w-full flex-col overflow-hidden bg-[#241325] text-white">
-    <MatStage color={color} active={active} reduceMotion={reduceMotion}/>
+    <MatStage color={color} shape={shape} onShapeChange={setShape} active={active} reduceMotion={reduceMotion}/>
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/35"/>
     <div className="pointer-events-none relative z-10 mx-auto mt-[112px] max-w-[90%] text-center md:absolute md:left-[6vw] md:top-32 md:mt-0 md:text-left">
       <p className="mt-2 hidden text-sm text-white/80 md:block">Forma · Color · Grabado láser</p>
@@ -220,7 +242,10 @@ function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:bool
         <p className="mt-2 text-xs text-white/85 sm:text-sm">Un mat profesional, creado por ti.</p>
       </div>
       <div className="flex shrink-0 flex-col items-center gap-1 md:items-end">
-        <p className="text-[10px] uppercase tracking-[.18em] text-white/85" aria-live="polite">{solidColorNames[color]} · Bala</p>
+        <p className="text-[10px] uppercase tracking-[.18em] text-white/85" aria-live="polite">{solidColorNames[color]} <span className="md:hidden">· {HERO_SHAPES.find(item=>item.id===shape)?.label}</span><span className="hidden md:inline">· 3 formas</span></p>
+        <div className="swiper-no-swiping flex gap-1 md:hidden" role="group" aria-label="Elegir forma del mat">
+          {HERO_SHAPES.map(item=><button key={item.id} type="button" aria-pressed={item.id===shape} onClick={()=>setShape(item.id)} className="min-h-9 rounded-full border px-3 text-xs transition-colors" style={{borderColor:item.id===shape?"white":"#ffffff44",background:item.id===shape?"#ffffff22":"transparent"}}>{item.label}</button>)}
+        </div>
         <div className="swiper-no-swiping flex gap-1" role="group" aria-label="Previsualizar color del mat">
           {HERO_COLORS.map(item=><button key={item} type="button" aria-label={solidColorNames[item]} aria-pressed={item===color} onClick={()=>setColor(item)} className="flex h-10 w-10 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-offset-2" style={{border:item===color?"1px solid white":"1px solid transparent"}}><span className="h-6 w-6 rounded-full border border-white/30" style={{backgroundColor:item}}/></button>)}
         </div>
