@@ -168,8 +168,20 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
       varying vec4 vUv;
       varying vec2 seaPoint;
       varying vec3 worldPoint;
-      vec2 waveSlope(vec2 p,vec2 direction,float frequency,float speed,float amplitude){
-        return direction*(cos(dot(p,direction)*frequency+time*speed)*amplitude);
+      // Smooth, advected value noise bends the wave fronts instead of repeating stripes.
+      float hash21(vec2 p){
+        return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
+      }
+      float waterNoise(vec2 p){
+        vec2 cell=floor(p),f=fract(p);
+        vec2 u=f*f*(3.-2.*f);
+        return mix(mix(hash21(cell),hash21(cell+vec2(1.,0.)),u.x),
+          mix(hash21(cell+vec2(0.,1.)),hash21(cell+vec2(1.,1.)),u.x),u.y);
+      }
+      vec2 waveSlope(vec2 p,vec2 direction,float frequency,float phase,float amplitude){
+        float a=dot(p,direction)*frequency+phase;
+        // A little harmonic asymmetry gives each crest a rounded, flowing shoulder.
+        return direction*(cos(a)+.16*cos(a*2.+.8))*amplitude;
       }
       void main(){
         vec2 uv=vUv.xy/vUv.w;
@@ -177,10 +189,16 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
         vec3 viewDir=normalize(cameraPosition-worldPoint);
         float distanceToEye=length(cameraPosition-worldPoint);
         float nearDetail=1.-smoothstep(3.,16.,distanceToEye);
-        vec2 slope=waveSlope(p,vec2(.28,.96),12.,-.85,.37)
-          +waveSlope(p,vec2(-.76,.65),18.,.93,.21)
-          +waveSlope(p,vec2(.91,.41),27.,-1.25,.13)
-          +nearDetail*detail*waveSlope(p,vec2(-.39,.92),48.,1.65,.065);
+        vec2 drift=vec2(time*.075,-time*.046);
+        vec2 field=p*vec2(.85,1.15)+drift;
+        vec2 warp=vec2(waterNoise(field),waterNoise(field+vec2(8.3,4.7)))-.5;
+        vec2 q=p+warp*1.3;
+        float variation=.65+.7*waterNoise(p*.57-drift+vec2(3.2,9.1));
+        vec2 slope=variation*(
+          waveSlope(q,vec2(.18,.984),5.8,-time*.62,.43)
+          +waveSlope(q+warp*.45,vec2(-.49,.872),9.5,time*.48,.27)
+          +waveSlope(q,vec2(.62,.785),13.7,-time*.76,.15));
+        slope+=nearDetail*detail*waveSlope(q,vec2(-.32,.947),26.,time*.95,.055);
         for(int i=0;i<4;i++){
           float age=wakeAges[i];
           if(age<4.){
@@ -193,15 +211,15 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
         }
         vec3 normal=normalize(vec3(-slope.x*.105,1.,slope.y*.105));
         float fresnel=.045+.955*pow(1.-clamp(dot(normal,viewDir),0.,1.),5.);
-        float distortionStrength=mix(.0014,.006,nearDetail);
+        float distortionStrength=mix(.0018,.009,nearDetail);
         vec2 distortion=vec2(slope.x,slope.y)*distortionStrength;
         vec3 reflected=texture2D(tDiffuse,clamp(uv+distortion,.002,.998)).rgb;
         float reflectivity=mix(.68,.94,fresnel);
         vec3 outColor=mix(tint*.72,reflected,reflectivity);
         vec3 lightDir=normalize(vec3(0.,.18,-1.));
         vec3 halfDir=normalize(lightDir+viewDir);
-        float glint=pow(max(dot(normal,halfDir),0.),72.)*nearDetail;
-        outColor+=glow*glint*.075;
+        float glint=pow(max(dot(normal,halfDir),0.),42.)*nearDetail;
+        outColor+=glow*glint*.065;
         outColor*=mix(.65,1.,smoothstep(0.,.55,uv.y));
         gl_FragColor=vec4(outColor,1.);
         #include <tonemapping_fragment>
