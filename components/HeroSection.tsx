@@ -253,7 +253,10 @@ function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:bool
   const [paused,setPaused]=useState(false);
   useEffect(()=>{
     if(!active||reduceMotion||paused)return;
-    const timer=window.setInterval(()=>setShape(current=>HERO_SHAPES[(HERO_SHAPES.findIndex(item=>item.id===current)+1)%3].id),3000);
+    const timer=window.setInterval(()=>{
+      setShape(current=>HERO_SHAPES[(HERO_SHAPES.findIndex(item=>item.id===current)+1)%3].id);
+      setColor(current=>HERO_COLORS[(HERO_COLORS.indexOf(current)+1)%HERO_COLORS.length]);
+    },3000);
     return ()=>window.clearInterval(timer);
   },[active,reduceMotion,paused]);
   const Heading=isMain?"h1":"h2";
