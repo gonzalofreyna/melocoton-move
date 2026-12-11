@@ -215,31 +215,31 @@ function MatStage({color, shape, onShapeChange, active, reduceMotion}: {color:st
         vec3 normal=normalize(vec3(-slope.x*.23,1.,slope.y*.29));
         float fresnel=.045+.955*pow(1.-clamp(dot(normal,viewDir),0.,1.),5.);
         vec3 skyDirection=reflect(-viewDir,normal);
-        // A single broad, low sun sits behind the central mat, aligned with the
-        // existing sky glow. Each tilted facet catches a different part of it.
         vec3 sunDirection=normalize(vec3(0.,.065,-1.));
-        float alignment=max(dot(skyDirection,sunDirection),0.);
-        float sunlight=pow(alignment,48.);
-        float innerLight=pow(alignment,150.);
-        float horizon=exp(-pow(skyDirection.y*3.6,2.));
-        float distant=smoothstep(9.,42.,distanceToEye);
-        vec3 deep=mix(depthColor,tint,.16);
-        vec3 ambient=mix(deep,tint,.23+.22*horizon);
-        // An anisotropic reflection path widens toward the viewer. No independent
-        // crest stripes: the highlights move with the actual reflected light.
-        float path=exp(-pow(skyDirection.x*2.7,2.));
-        float gloss=clamp(sunlight*.85+innerLight*.65,0.,1.);
-        vec3 water=ambient+glow*(.12*horizon*path+gloss*1.15);
-        float distortionStrength=mix(.0025,.026,nearDetail);
+        // A wide backlight across the horizon produces elongated, moving
+        // specular ribbons, with a brighter core directly beneath the mat.
+        vec2 angularOffset=skyDirection.xy-sunDirection.xy;
+        float broadLight=exp(-pow(angularOffset.y*5.0,2.)-pow(angularOffset.x*1.45,2.));
+        float sharpLight=exp(-pow(angularOffset.y*12.0,2.)-pow(angularOffset.x*2.8,2.));
+        float crest=smoothstep(-.10,.55,slope.y);
+        float distant=smoothstep(10.,42.,distanceToEye);
+        float lightPath=exp(-pow(skyDirection.x*1.7,2.));
+        vec3 deep=mix(depthColor,tint,.13);
+        vec3 ambient=mix(deep,tint,.18+.14*broadLight);
+        // Bright, visibly broken ribbons follow the flowing surface normals;
+        // smaller highlights are subdued at a distance to avoid shimmer aliasing.
+        float ribbon=broadLight*(.22+.78*crest);
+        float sparkle=sharpLight*(.35+.65*crest);
+        vec3 water=ambient+glow*(ribbon*.85+sparkle*1.65);
+        float distortionStrength=mix(.003,.026,nearDetail);
         vec2 distortion=vec2(slope.x*1.25,slope.y)*distortionStrength;
         vec3 reflected=texture2D(tDiffuse,clamp(uv+distortion,.002,.998)).rgb;
-        // Preserve the mat and halo's real reflected silhouettes while allowing
-        // the sun's specular path to dominate the surrounding water.
-        float reflectivity=mix(.30,.57,fresnel);
+        float reflectivity=mix(.22,.48,fresnel);
         vec3 outColor=mix(water,reflected,reflectivity);
-        outColor+=glow*innerLight*.30;
-        outColor=mix(outColor,reflected,distant*.25);
-        outColor*=mix(.87,1.,smoothstep(0.,.55,uv.y));
+        outColor+=glow*sharpLight*lightPath*.75;
+        outColor*=mix(.76,1.12,crest);
+        outColor=mix(outColor,reflected,distant*.20);
+        outColor*=mix(.92,1.,smoothstep(0.,.55,uv.y));
         gl_FragColor=vec4(outColor,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
