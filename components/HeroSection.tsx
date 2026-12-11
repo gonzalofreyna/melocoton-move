@@ -366,15 +366,15 @@ function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:bool
   return <div className="relative isolate flex h-full w-full flex-col overflow-hidden bg-[#241325] text-white">
     <MatStage color={color} shape={shape} onShapeChange={setShape} active={active} reduceMotion={reduceMotion}/>
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-black/35"/>
-    <div className="pointer-events-none relative z-10 mx-auto mt-[112px] max-w-[90%] text-center md:absolute md:left-[6vw] md:top-32 md:mt-0 md:text-left">
+    <div className="pointer-events-none absolute z-10 hidden max-w-[90%] text-left md:left-[6vw] md:top-32 md:block">
       <p className="mt-2 hidden text-sm text-white/80 md:block">Forma · Color · Grabado láser</p>
     </div>
-    <div className="relative z-10 mt-auto flex flex-col items-center gap-3 px-5 pb-[calc(112px+env(safe-area-inset-bottom))] text-center md:flex-row md:items-end md:justify-between md:px-[6vw] md:pb-16 md:text-left">
-      <div>
-        <Heading className="font-display text-[clamp(2.2rem,6vw,5.5rem)] leading-[.94] tracking-[-.045em]">Tu movimiento.<br className="hidden md:block"/><em className="font-normal"> Tu esencia.</em></Heading>
+    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-between px-5 pt-[clamp(76px,13svh,120px)] pb-[calc(112px+env(safe-area-inset-bottom))] text-center md:relative md:inset-auto md:mt-auto md:flex-row md:items-end md:gap-3 md:px-[6vw] md:pt-0 md:pb-16 md:text-left">
+      <div className="max-w-full md:pointer-events-auto">
+        <Heading className="font-display text-[clamp(1.85rem,7.7vw,2.65rem)] leading-[.98] tracking-[-.045em] md:text-[clamp(2.2rem,6vw,5.5rem)] md:leading-[.94]">Tu movimiento.<br/><em className="font-normal"> Tu esencia.</em></Heading>
         <p className="mt-2 text-xs text-white/85 sm:text-sm">Un mat profesional, creado por ti.</p>
       </div>
-      <div className="flex shrink-0 flex-col items-center gap-1 md:items-end">
+      <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-2 md:items-end md:gap-1">
         <p className="text-[10px] uppercase tracking-[.18em] text-white/85" aria-live={paused||reduceMotion?"polite":"off"}>{solidColorNames[color]} · {HERO_SHAPES.find(item=>item.id===shape)?.label}</p>
         <div className="swiper-no-swiping flex items-center gap-3">
           <button type="button" aria-label="Ver forma anterior" onClick={()=>setShape(current=>HERO_SHAPES[(HERO_SHAPES.findIndex(item=>item.id===current)+2)%3].id)} className="min-h-8 px-2 text-white/80 hover:text-white">‹</button>
@@ -385,7 +385,7 @@ function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:bool
         <div className="swiper-no-swiping flex gap-1" role="group" aria-label="Previsualizar color del mat">
           {HERO_COLORS.map(item=><button key={item} type="button" aria-label={solidColorNames[item]} aria-pressed={item===color} onClick={()=>setColor(item)} className="flex h-10 w-10 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-offset-2" style={{border:item===color?"1px solid white":"1px solid transparent"}}><span className="h-6 w-6 rounded-full border border-white/30" style={{backgroundColor:item}}/></button>)}
         </div>
-        <a href={href} className="inline-flex min-h-12 items-center gap-8 rounded-full bg-[#fff5e9] px-8 py-3 text-sm font-medium text-[#332823] focus-visible:outline focus-visible:outline-offset-4">Crea tu Mat <span aria-hidden="true">↗</span></a>
+        <a href={href} className="mt-1 inline-flex min-h-12 items-center gap-8 rounded-full bg-[#fff5e9] md:mt-0 px-8 py-3 text-sm font-medium text-[#332823] focus-visible:outline focus-visible:outline-offset-4">Crea tu Mat <span aria-hidden="true">↗</span></a>
       </div>
     </div>
   </div>;
