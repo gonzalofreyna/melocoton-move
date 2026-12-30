@@ -12,7 +12,7 @@ Handler: `src/index.handler` (ES module)
 - `POST /webhook`: recibe eventos firmados de Stripe con cuerpo **raw**, sin alterarlo y sin autenticacion de API Gateway que impida a Stripe enviar eventos. Verifica firma, fuente y total en backend; no guarda pedidos en otra base de datos.
 - `OPTIONS`: preflight CORS para el origen permitido.
 
-En API Gateway HTTP API / Lambda Function URL se deben definir correctamente la ruta y CORS; no dar acceso publico a secretos. La API solo acepta promocion y cantidad. Promociones vigentes: `single10` (10% para 1–4 mats, sin MSI), `msi15` (15% desde 5 mats con opción MSI) y `volume20` (20% desde 5 mats sin MSI). Precio base: $1,399 MXN por mat. Los plazos de MSI realmente disponibles dependen de la configuración de Stripe y de la tarjeta. La API conserva verificación de pagos históricos de promociones `fiveFour`, `msi5` y el anterior `volume20` a $1,499 mediante `pricingVersion`. No guarda logos, ni exige diseño.
+En API Gateway HTTP API / Lambda Function URL se deben definir correctamente la ruta y CORS; no dar acceso publico a secretos. La tienda consulta `POST /checkout` con `{"action":"pricing"}` sin crear sesiones. Envía la revisión devuelta junto con cantidad y promoción al comprar. Lambda recalcula el total. Un 409 exige volver a consultar y confirmar. Los identificadores single10, msi15 y volume20 son estables aunque cambien los porcentajes. Stripe determina la elegibilidad de MSI.
 
 ## Variables de entorno de la Lambda
 
@@ -23,13 +23,13 @@ En API Gateway HTTP API / Lambda Function URL se deben definir correctamente la 
 
 ## Variable publica del frontend
 
-- `NEXT_PUBLIC_PERSONALIZED_MAT_API_URL`: URL base publica de la API independiente (sin `/checkout` ni slash final). La app envia solo cantidad y promocion.
+- `NEXT_PUBLIC_PERSONALIZED_MAT_API_URL`: URL base publica de la API independiente (sin `/checkout` ni slash final). La app envía cantidad, promoción y revisión de precios.
 
 **Importante:** un `npm run build` exitoso del frontend no despliega esta Lambda. Para desplegar, instalar dependencias dentro de esta carpeta con `npm install` y empaquetar `src/` + `node_modules/` + `package.json` para AWS. Comprobar configuracion TLS, CORS, rutas y URL de retorno en entorno de prueba.
 
 ## Registro y seguimiento
 
-Stripe Checkout es el registro de los pagos. Las sesiones guardan metadata `source=melocoton_personalized_mat`, cantidad fisica de mats, promocion, unidades bonificadas, total, plazo y envio por cotizar; Stripe recopila email y telefono. El equipo debe consultar las ventas en Stripe y contactar a los clientes para ultimar diseño y envio. No hay sistema automatico de seguimiento ni emails propios.
+Stripe Checkout es el registro de los pagos. Las sesiones guardan metadata `source=melocoton_personalized_mat`, cantidad fisica de mats, promocion, unidades bonificadas, total, plazo y envío gratis; Stripe recopila email y telefono. El equipo debe consultar las ventas en Stripe y contactar a los clientes para ultimar diseño y envio. No hay sistema automatico de seguimiento ni emails propios.
 
 La ruta `/success?session_id=...` verifica server-side si la sesion esta pagada y genera un comprobante PDF; el recibo oficial de Stripe se ofrece cuando Stripe proporciona `receipt_url`. La página `success` consulta `GET /session` de esta Lambda y no necesita una segunda clave Stripe en Amplify. La tienda normal sigue usando su propia clave y webhook.
 
@@ -62,6 +62,19 @@ npm test
 
 El runtime de AWS Lambda Node.js incluye AWS SDK v3 utilizado para leer Secrets Manager.
 
-## Despliegue del cambio de promoción
+## Precios y despliegue
 
-**No basta con publicar el frontend en Amplify**: actualizar también la Lambda de `personalized-mat-api` con el ZIP generado por `bash personalized-mat-api/package-lambda.sh`. Probar `/quote` con cantidad 6 y promoción `volume20` (total `719520` centavos), luego `/checkout` y el retorno pagado. Antes de publicar el frontend, desplegar primero la Lambda para evitar errores por promoción desconocida. La Lambda `logo-trace-api` es independiente y no requiere cambios.
+Primero subir la Lambda con los valores actuales. Probar POST /checkout con {"action":"pricing"} y comprobar que devuelve 1399-10-15-20-5-45. Después desplegar el frontend en Amplify. Comprobar 1, 4 y 5 mats y ambas modalidades. Solo entonces ajustar las variables de la función sin borrar las existentes. Si se usa un alias de versión, publicar la nueva versión y mover el alias.
+
+Valores predeterminados si se omiten las variables. Usar solo enteros sin símbolos, comas ni espacios. Precio en pesos de 1 a 10101 para admitir hasta 99 piezas dentro del límite de ocho dígitos en centavos. Descuentos de 0 a 99, mínimo de 1 a 99 y días de 1 a 365.
+
+```env
+MAT_BASE_PRICE_MXN=1399
+MAT_SINGLE_DISCOUNT=10
+MAT_MSI_DISCOUNT=15
+MAT_VOLUME_DISCOUNT=20
+MAT_MIN_WHOLESALE_QTY=5
+MAT_DELIVERY_BUSINESS_DAYS=45
+```
+
+Las sesiones v3 conservan su configuración en Stripe. Los pagos v2 se verifican con las reglas originales de $1,399 y los anteriores con las de $1,499. Para revertir precios, restaurar las variables conservando el código compatible con v3.

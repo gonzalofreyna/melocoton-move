@@ -34,6 +34,8 @@ export async function getCheckoutSession(event, env = process.env, dependencies 
       customerEmail: session.customer_details?.email || null,
       quantity: paid.quantity,
       promotion: paid.promotion,
+      discountPercent: paid.discountPercent,
+      deliveryBusinessDays: paid.deliveryBusinessDays ?? 45,
       sessionId: session.id,
       stripeReceiptUrl: receiptUrl,
       shippingPolicy: session.metadata?.shippingPolicy === "free" ? "free" : "quoted_separately",

@@ -30,6 +30,8 @@ type SuccessProps = {
   orderId?: string | null;
   personalized?: boolean;
   promotion?: string | null;
+  discountPercent?: number | null;
+  deliveryBusinessDays?: number;
   stripeReceiptUrl?: string | null;
   errorMessage?: string;
 };
@@ -49,6 +51,8 @@ export default function SuccessPage({
   orderId,
   personalized,
   promotion,
+  discountPercent,
+  deliveryBusinessDays = 45,
   stripeReceiptUrl,
   errorMessage,
 }: SuccessProps) {
@@ -322,8 +326,8 @@ export default function SuccessPage({
 
         {personalized && (
           <div className="mt-5 rounded-xl border border-brand-line bg-brand-sand p-4 text-sm leading-6 text-brand-ink">
-            <p><strong>Promoción:</strong> {promotion === "single10" ? "10% de descuento · sin MSI" : promotion === "msi15" ? "15% de descuento + opción de 3 MSI" : promotion === "volume20" ? "20% de descuento · contado" : promotion === "msi5" ? "5% de descuento con opción de MSI (promoción anterior)" : "5×4 sin MSI (promoción anterior)"}</p>
-            <p><strong>Entrega estimada:</strong> 45 días hábiles.</p>
+            <p><strong>Promoción:</strong> {discountPercent != null ? `${discountPercent}% de descuento · ${promotion === "msi15" ? "opción de 3 MSI" : "contado"}` : promotion === "single10" ? "10% de descuento · sin MSI" : promotion === "msi15" ? "15% de descuento + opción de 3 MSI" : promotion === "volume20" ? "20% de descuento · contado" : promotion === "msi5" ? "5% de descuento con opción de MSI (promoción anterior)" : "5×4 sin MSI (promoción anterior)"}</p>
+            <p><strong>Entrega estimada:</strong> {deliveryBusinessDays} días hábiles.</p>
             <p><strong>Envío:</strong> {shippingLabel === "Envío gratis" ? "gratis, incluido en el precio de los productos." : "se cotiza por separado, conforme a las condiciones del pedido original."}</p>
             <p>Si personalizaste tu tapete, utiliza el botón «Enviar diseño por WhatsApp» para compartir las coordenadas y especificaciones. Confirma el envío del mensaje dentro de WhatsApp.</p>
           </div>
@@ -416,12 +420,14 @@ export const getServerSideProps: GetServerSideProps<SuccessProps> = async (
               ok: true,
               personalized: true,
               promotion: data.promotion,
+              discountPercent: data.discountPercent ?? null,
+              deliveryBusinessDays: data.deliveryBusinessDays ?? 45,
               stripeReceiptUrl: data.stripeReceiptUrl,
               amountTotal: data.amountTotal,
               currency: data.currency,
               customerEmail: data.customerEmail,
               items: [{
-                description: "Mat profesional personalizado" + (data.promotion === "single10" ? " · 10%" : data.promotion === "msi15" ? " · 15% + MSI" : data.promotion === "volume20" ? " · 20%" : data.promotion === "fiveFour" ? " · 5×4" : " · 5%"),
+                description: "Mat profesional personalizado",
                 quantity: data.quantity,
                 amountSubtotal: data.amountTotal,
                 paidAmountCents: data.amountTotal,
@@ -478,7 +484,7 @@ export const getServerSideProps: GetServerSideProps<SuccessProps> = async (
 
     const lineItems = personalized
       ? [{
-          description: "Mat profesional personalizado" + (session.metadata?.promotion === "single10" ? " · 10%" : session.metadata?.promotion === "msi15" ? " · 15% + MSI" : session.metadata?.promotion === "volume20" ? " · 20%" : session.metadata?.promotion === "fiveFour" ? " · 5×4" : " · 5%"),
+          description: "Mat profesional personalizado",
           quantity: Number(session.metadata?.quantity) || 0,
           amountSubtotal: session.amount_total ?? 0,
           paidAmountCents: session.amount_total ?? 0,
@@ -558,6 +564,8 @@ export const getServerSideProps: GetServerSideProps<SuccessProps> = async (
       props: {
         ok: true,
         personalized,
+        discountPercent: personalized && session.metadata?.discountPercent ? Number(session.metadata.discountPercent) : null,
+        deliveryBusinessDays: personalized ? Number(session.metadata?.deliveryBusinessDays) || 45 : 45,
         promotion: personalized ? session.metadata?.promotion || null : null,
         stripeReceiptUrl,
         amountTotal: session.amount_total ?? null,

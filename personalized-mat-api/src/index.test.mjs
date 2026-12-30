@@ -8,7 +8,7 @@ test("10% on 1–4 mats, no installments", () => {
     assert.equal(q.unitPriceCents,139900);
     assert.equal(q.totalCents,n*125910);
     assert.equal(q.installmentsAllowed,false);
-    assert.equal(q.shippingIncluded,false);
+    assert.equal(q.shippingIncluded,true);
   }
 });
 test("15% with installments and 20% without, 5+ mats", () => {

@@ -10,11 +10,12 @@ import {
   Image as KonvaImage,
   Text as KonvaText,
 } from "react-konva";
+import { checkoutUrl, fetchMatPricing, type MatPricing } from "../lib/personalizedMatPricing";
 import useImage from "use-image";
 import jsPDF from "jspdf";
 import dynamic from "next/dynamic";
 import { StudioShapePicker, StudioFinishPicker } from "./mat-studio/StudioOptions";
-import { MAT_DIMENSIONS, MAT_THICKNESS_MM, MAT_PRICE, type MatShape, type MatFinish } from "../lib/mat-config";
+import { MAT_DIMENSIONS, MAT_THICKNESS_MM, type MatShape, type MatFinish } from "../lib/mat-config";
 import { logoLayout, printablePosition, fitCapsuleEnd, type LogoItem, type StudioElement } from "./mat-studio/design-layout";
 import StudioDesignControls from "./mat-studio/StudioDesignControls";
 
@@ -225,7 +226,18 @@ export default function MatCustomizer() {
   const [quantity, setQuantity] = useState(1);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
-  const [promotionMode, setPromotionMode] = useState<"single10" | "msi15" | "volume20">("single10");
+  const [selectedMode, setPromotionMode] = useState<"msi15" | "volume20">("msi15");
+  const [pricing, setPricing] = useState<MatPricing | null>(null);
+  const [priceError, setPriceError] = useState(false);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setPriceError(false);
+    fetchMatPricing().then(data => {
+      if (active) setPricing(data);
+    }).catch(() => { if (active) setPriceError(true); });
+    return () => { active = false; };
+  }, [reload]);
 
   const [viewMode, setViewMode] = useState<"studio" | "fallback">("studio");
   const [designOpen,setDesignOpen]=useState(false);
@@ -329,12 +341,15 @@ export default function MatCustomizer() {
   const selectedLogo = logos.find((logo) => logo.id === selectedLogoId);
   const safeQuantity = Math.min(99, Math.max(1, Math.floor(quantity || 1)));
 
-  const subtotalBeforePromo = MAT_PRICE * safeQuantity;
-  const discountRate = safeQuantity < 5 ? 0.10 : promotionMode === "msi15" ? 0.15 : 0.20;
-  const discountedUnitPrice = Math.round(MAT_PRICE * (1 - discountRate) * 100) / 100;
-  const estimatedTotal = Math.round(discountedUnitPrice * safeQuantity * 100) / 100;
+  const individual = !!pricing && safeQuantity < pricing.minimum;
+  const promotionMode = individual ? "single10" : selectedMode;
+  const discount = pricing ? (individual ? pricing.single : selectedMode === "msi15" ? pricing.msi : pricing.volume) : 0;
+  const unitPrice = (percent: number) => (pricing?.base ?? 0) * (100 - percent) / 100;
+  const subtotalBeforePromo = (pricing?.base ?? 0) * safeQuantity;
+  const discountedUnitPrice = unitPrice(discount);
+  const estimatedTotal = Math.round(discountedUnitPrice * 100) * safeQuantity / 100;
   const savings = subtotalBeforePromo - estimatedTotal;
-  const promoLabel = safeQuantity < 5 ? "10% de descuento · pago de contado (sin MSI)" : promotionMode === "msi15" ? "15% de descuento + 3 MSI (sujeto a elegibilidad de Stripe)" : "20% de descuento · pago de contado (sin MSI)";
+  const promoLabel = `${discount}% de descuento · ${promotionMode === "msi15" ? "3 MSI sujetos a elegibilidad" : "pago de contado (sin MSI)"}`;
 
   const formatMoney = (value: number) =>
     new Intl.NumberFormat("es-MX", {
@@ -343,36 +358,20 @@ export default function MatCustomizer() {
     }).format(value);
 
   const handleBuyNow = async () => {
-    if (checkoutLoading) return;
+    if (checkoutLoading || !pricing) return;
     setCheckoutError(null);
-
-    // This is the public base URL of the separately deployed API, never a secret.
-    const configuredApiUrl = process.env.NEXT_PUBLIC_PERSONALIZED_MAT_API_URL;
-    if (!configuredApiUrl) {
-      setCheckoutError("La compra directa todavía no está disponible. Puedes consultar por WhatsApp.");
-      return;
-    }
-    let checkoutEndpoint: URL;
-    try {
-      const base = new URL(configuredApiUrl);
-      if (base.search || base.hash || base.username || base.password ||
-          !(base.protocol === "https:" || (base.protocol === "http:" && base.hostname === "localhost"))) {
-        throw new Error("URL de API inválida");
-      }
-      checkoutEndpoint = new URL(base.href.replace(/\/$/, "") + "/checkout");
-    } catch {
-      setCheckoutError("La compra directa no está configurada correctamente.");
-      return;
-    }
-
     setCheckoutLoading(true);
     try {
-      const response = await fetch(checkoutEndpoint.toString(), {
+      const response = await fetch(checkoutUrl(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quantity: safeQuantity, promotion: safeQuantity < 5 ? "single10" : promotionMode }),
+        body: JSON.stringify({ quantity: safeQuantity, promotion: promotionMode, revision: pricing.revision }),
       });
       const data = await response.json();
+      if (response.status === 409) {
+        setPricing(null);
+        setReload(n => n + 1);
+      }
       if (!response.ok || !data?.ok) {
         throw new Error(typeof data?.message === "string" ? data.message : "No se pudo iniciar el pago.");
       }
@@ -415,7 +414,7 @@ export default function MatCustomizer() {
       Math.max(1, Math.floor(Number(value) || 1)),
     );
     setQuantity(cleanValue);
-    setPromotionMode(cleanValue >= 5 ? "msi15" : "single10");
+    setPromotionMode("msi15");
   };
 
   const handleLogoUpload = (files: FileList | null) => {
@@ -534,10 +533,26 @@ export default function MatCustomizer() {
       pdf.save("mi-mat-personalizado.pdf");
     });
   };
-  const handleWhatsAppOrder = () => {
-    if (!stageRef.current) return;
+  const handleWhatsAppOrder = async () => {
+    if (!pricing || !stageRef.current) return;
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
+    try {
+      const latest = await fetchMatPricing();
+      if (latest.revision !== pricing.revision) {
+        tab?.close();
+        setPricing(latest);
+        setCheckoutError("Los precios cambiaron. Revisa el nuevo total antes de continuar.");
+        return;
+      }
+    } catch {
+      tab?.close();
+      setCheckoutError("No se pudo confirmar el precio. Vuelve a intentarlo.");
+      return;
+    }
 
     requestAnimationFrame(() => {
+      if (!stageRef.current) { tab?.close(); return; }
       const dataURL = stageRef.current.toDataURL({
         pixelRatio: 3,
         mimeType: "image/png",
@@ -556,14 +571,14 @@ export default function MatCustomizer() {
         `Acabado: ${finish.label}`,
         `Medidas: ${matDimensions.height} × ${matDimensions.width} cm · ${MAT_THICKNESS_MM} mm de espesor`,
         `Cantidad: ${safeQuantity}`,
-        `Precio unitario: ${formatMoney(MAT_PRICE)}`,
+        `Precio unitario: ${formatMoney(pricing.base)}`,
         `Promoción elegida: ${promoLabel}`,
         `Modalidad de pago: ${promotionMode === "msi15" ? "3 MSI sujetos a elegibilidad" : "Sin MSI"}`,
         `Subtotal sin promoción: ${formatMoney(subtotalBeforePromo)}`,
         `Ahorro estimado: ${formatMoney(savings)}`,
-        `Total estimado: ${formatMoney(estimatedTotal)}`,
+        `Total estimado: ${pricing ? formatMoney(estimatedTotal) : "—"}`,
         "",
-        "Entrega estimada: 45 días hábiles.",
+        `Entrega estimada: ${pricing.days} días hábiles.`,
         "Envío gratis incluido en el precio del producto.",
         "",
         "Ya descargué la imagen de mi diseño y la adjunto aquí.",
@@ -573,7 +588,7 @@ export default function MatCustomizer() {
         message,
       )}`;
 
-      window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+      (tab ?? window).location.replace(whatsappUrl);
     });
   };
 
@@ -640,27 +655,31 @@ export default function MatCustomizer() {
     <button type="button" onClick={downloadPNG} className="min-h-11 rounded-lg border border-white/20 bg-white/5 px-2 text-xs font-semibold hover:bg-white/10">Descargar imagen</button>
     <button type="button" onClick={downloadPDF} className="min-h-11 rounded-lg border border-white/20 bg-white/5 px-2 text-xs font-semibold hover:bg-white/10">Descargar PDF</button>
   </div>;
-  const orderAction=<button type="button" onClick={handleBuyNow} disabled={checkoutLoading} aria-busy={checkoutLoading}
+  const orderAction=<button type="button" onClick={handleBuyNow} disabled={checkoutLoading || !pricing} aria-busy={checkoutLoading}
     className="flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-[#d8b7a6] px-4 text-xs font-bold text-[#262321] hover:bg-[#e9cbb9] disabled:opacity-60">
     {checkoutLoading?"Preparando…":"Comprar ahora"}
   </button>;
-  const orderPanel=(
+  const orderPanel = !pricing ? (
+    <div role="status" className="text-sm text-white">
+      {priceError ? <>No pudimos consultar los precios. <button type="button" className="underline" onClick={() => setReload(n => n + 1)}>Reintentar</button></> : "Consultando precios…"}
+    </div>
+  ) : (
     <div id="mat-checkout" className="space-y-2 text-white">
       <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0"><h3 className="text-sm font-semibold">Cantidad de mats</h3><p className="text-[11px] text-white/60">{formatMoney(MAT_PRICE)} / mat antes de promoción</p></div>
+        <div className="min-w-0"><h3 className="text-sm font-semibold">Cantidad de mats</h3><p className="text-[11px] text-white/60">{formatMoney(pricing.base)} / mat antes de promoción</p></div>
         <div className="flex shrink-0 items-center overflow-hidden rounded-lg border border-white/20 bg-white/5">
           <button type="button" aria-label="Disminuir cantidad" disabled={safeQuantity<=1} onClick={()=>updateMatQuantity(safeQuantity-1)} className="min-h-11 w-10 text-lg disabled:opacity-35">−</button>
           <input type="number" min={1} max={99} value={safeQuantity} aria-label="Cantidad de tapetes" onChange={e=>updateMatQuantity(Number(e.target.value))} className="h-11 w-11 border-x border-white/15 bg-transparent text-center text-sm font-bold"/>
           <button type="button" aria-label="Aumentar cantidad" disabled={safeQuantity>=99} onClick={()=>updateMatQuantity(safeQuantity+1)} className="min-h-11 w-10 text-lg disabled:opacity-35">+</button>
         </div>
       </div>
-      {safeQuantity<5?<div className="rounded-lg border border-[#d8b7a6]/30 bg-[#d8b7a6]/10 px-3 py-2">
-        <div className="flex items-center justify-between gap-2"><span className="text-xs font-bold text-[#f2d7c7]">10% de descuento aplicado</span><span className="text-xs font-semibold">{formatMoney(discountedUnitPrice)}/mat</span></div>
-        <details className="mt-1 text-[11px] text-white/65"><summary className="cursor-pointer py-1">Desde 5 mats: hasta 20% OFF</summary><p className="pb-1">15% OFF + 3 MSI sujetos a elegibilidad, o 20% OFF de contado.</p></details>
+      {individual?<div className="rounded-lg border border-[#d8b7a6]/30 bg-[#d8b7a6]/10 px-3 py-2">
+        <div className="flex items-center justify-between gap-2"><span className="text-xs font-bold text-[#f2d7c7]">{discount}% de descuento aplicado</span><span className="text-xs font-semibold">{formatMoney(discountedUnitPrice)}/mat</span></div>
+        <details className="mt-1 text-[11px] text-white/65"><summary className="cursor-pointer py-1">Desde {pricing.minimum} mats: hasta {Math.max(pricing.msi, pricing.volume)}% OFF</summary><p className="pb-1">{pricing.msi}% OFF + 3 MSI sujetos a elegibilidad, o {pricing.volume}% OFF de contado.</p></details>
       </div>:<div>
         <p className="mb-1 text-[11px] font-semibold text-white/70">Elige tu promoción</p>
         <div role="radiogroup" aria-label="Modalidad de promoción" className="grid grid-cols-2 gap-1.5">
-          {([{id:"msi15",label:"15% OFF + 3 MSI",price:MAT_PRICE*.85},{id:"volume20",label:"20% OFF · Contado",price:MAT_PRICE*.8}] as const).map(p=>
+          {([{id:"msi15",label:`${pricing.msi}% OFF + 3 MSI`,price:unitPrice(pricing.msi)},{id:"volume20",label:`${pricing.volume}% OFF · Contado`,price:unitPrice(pricing.volume)}] as const).map(p=>
             <button key={p.id} type="button" role="radio" aria-checked={promotionMode===p.id} onClick={()=>setPromotionMode(p.id)}
               className={`min-h-12 rounded-lg border px-2 py-2 text-left transition ${promotionMode===p.id?"border-[#d8b7a6] bg-[#d8b7a6]/15 text-[#f2d7c7]":"border-white/15 bg-white/5 text-white/75"}`}>
               <span className="block text-[11px] font-semibold">{p.label}</span><span className="block text-xs font-bold">{formatMoney(Math.round(p.price*100)/100)}/mat</span>
@@ -669,7 +688,7 @@ export default function MatCustomizer() {
         <p className="mt-1 text-[10px] text-white/55">MSI sujetos a elegibilidad.</p>
       </div>}
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-white/65">
-        <span className="font-semibold text-[#f2d7c7]">Ahorras {formatMoney(savings)}</span><span>Envío gratis · 45 días hábiles</span>
+        <span className="font-semibold text-[#f2d7c7]">Ahorras {formatMoney(savings)}</span><span>Envío gratis · {pricing.days} días hábiles</span>
       </div>
       <button type="button" onClick={handleWhatsAppOrder} className="min-h-10 w-full rounded-lg border border-white/20 bg-white/5 px-2 text-xs font-semibold hover:bg-white/10">Consultar por WhatsApp</button>
       {checkoutError&&<div role="alert" className="rounded-lg border border-[#d8b7a6]/40 p-2 text-xs text-[#f2d7c7]">{checkoutError}</div>}
@@ -684,7 +703,7 @@ export default function MatCustomizer() {
             editing={designOpen} editor={editor} elements={elements} selectedId={selectedId||null}
             onSelect={selectElement} onMove={moveElement} onEditingChange={setDesignOpen} onFallback={showFallback}
             shapePicker={shapePicker} finishPicker={finishPicker} orderPanel={orderPanel} orderAction={orderAction} downloads={downloads}
-            orderTotal={formatMoney(estimatedTotal)} quantity={safeQuantity}/>}
+            orderTotal={pricing ? formatMoney(estimatedTotal) : "—"} quantity={safeQuantity}/>}
                 <div
                   aria-hidden={viewMode !== "fallback"}
                   className={`flex w-full justify-center overflow-hidden rounded-xl bg-brand-sand sm:rounded-[1.5rem] ${viewMode === "studio" ? "pointer-events-none invisible absolute inset-x-0 top-0" : ""}`}
@@ -761,7 +780,7 @@ export default function MatCustomizer() {
                 </div>
           {viewMode==="fallback" && <div className="space-y-4 rounded-xl bg-[#262321] p-4 text-white">
             <p className="text-xs text-white/70">Vista de respaldo para dispositivos sin 3D.</p>
-            {shapePicker}{finishPicker}{editor}{downloads}{orderPanel}<div className="flex items-center justify-between gap-2"><strong>{formatMoney(estimatedTotal)}</strong>{orderAction}</div>
+            {shapePicker}{finishPicker}{editor}{downloads}{orderPanel}<div className="flex items-center justify-between gap-2"><strong>{pricing ? formatMoney(estimatedTotal) : "—"}</strong>{orderAction}</div>
             <button type="button" onClick={()=>{setDesignOpen(false);setViewMode("studio");}} className="min-h-11 w-full rounded-lg border border-white/20 text-sm font-semibold">Reintentar vista 3D</button>
           </div>}
         </div>

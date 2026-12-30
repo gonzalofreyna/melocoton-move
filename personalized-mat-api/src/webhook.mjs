@@ -1,4 +1,5 @@
-import { quotePersonalizedMats, quoteLegacyPersonalizedMats, PERSONALIZED_MAT_UNIT_PRICE_MXN } from "./personalized-mat-pricing.mjs";
+import { pricingConfig, fromSnapshot } from "./config.mjs";
+import { quotePersonalizedMats, quoteLegacyPersonalizedMats } from "./personalized-mat-pricing.mjs";
 
 const respond = (statusCode, data) => ({
   statusCode,
@@ -18,9 +19,12 @@ export function validatePaidSession(session) {
     quantity: Number(session.metadata.quantity),
     promotion: session.metadata.promotion,
   };
-  const quote = session.metadata.pricingVersion === "v2"
-    ? quotePersonalizedMats(quoteInput, PERSONALIZED_MAT_UNIT_PRICE_MXN)
-    : quoteLegacyPersonalizedMats(quoteInput);
+  const version = session.metadata.pricingVersion;
+  const quote = version === "v3"
+    ? quotePersonalizedMats(quoteInput, fromSnapshot(session.metadata.pricingSnapshot))
+    : version === "v2"
+      ? quotePersonalizedMats(quoteInput, pricingConfig({}))
+      : quoteLegacyPersonalizedMats(quoteInput);
   if (
     session.currency !== "mxn" ||
     session.amount_total !== quote.totalCents ||
@@ -30,7 +34,7 @@ export function validatePaidSession(session) {
   ) {
     throw new Error("Stripe session total does not match server pricing");
   }
-  return { sessionId: session.id, quantity: quote.quantity, promotion: quote.promotion, totalCents: quote.totalCents };
+  return { discountPercent: quote.discountPercent, deliveryBusinessDays: quote.deliveryBusinessDays, sessionId: session.id, quantity: quote.quantity, promotion: quote.promotion, totalCents: quote.totalCents };
 }
 
 export async function handleStripeWebhook(event, env = process.env, dependencies = {}) {
