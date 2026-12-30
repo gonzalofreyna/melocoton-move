@@ -8,7 +8,7 @@ import { Swiper, SwiperSlide } from "swiper/react";
 import { Autoplay, Pagination } from "swiper/modules";
 import "swiper/css";
 import "swiper/css/pagination";
-import { useState, useEffect, useMemo, useRef, lazy, Suspense } from "react";
+import { type CSSProperties, useState, useEffect, useMemo, useRef, lazy, Suspense } from "react";
 import { resolveImage } from "../lib/resolveImage";
 import { useAppConfig } from "../context/ConfigContext";
 import Link from "next/link";
@@ -59,23 +59,32 @@ function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:bool
     <div className="pointer-events-none absolute z-10 hidden max-w-[90%] text-left md:left-[6vw] md:top-32 md:block">
       <p className="mt-2 hidden text-sm text-white/80 md:block">Forma · Color · Grabado láser</p>
     </div>
-    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-end gap-3 px-5 pb-[calc(112px+env(safe-area-inset-bottom))] text-center md:relative md:inset-auto md:mt-auto md:flex-row md:items-end md:justify-between md:gap-3 md:px-[6vw] md:pt-0 md:pb-16 md:text-left">
+    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-end gap-2 px-5 pb-[calc(136px+env(safe-area-inset-bottom))] text-center md:relative md:inset-auto md:mt-auto md:flex-row md:items-end md:justify-between md:gap-3 md:px-[6vw] md:pt-0 md:pb-16 md:text-left">
       <div className="max-w-full md:pointer-events-auto">
         <Heading className="font-display text-[clamp(1.45rem,5.6vw,2rem)] leading-[1.02] tracking-[-.045em] md:text-[clamp(2.2rem,6vw,5.5rem)] md:leading-[.94]">Tu movimiento.<br className="hidden md:block"/><em className="font-normal"> Tu esencia.</em></Heading>
         <p className="mt-2 text-xs text-white/85 sm:text-sm">Un mat profesional, creado por ti.</p>
       </div>
-      <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-2 md:items-end md:gap-1">
-        <p className="text-[10px] uppercase tracking-[.18em] text-white/85" aria-live={paused||reduceMotion?"polite":"off"}>{solidColorNames[color]} · {HERO_SHAPES.find(item=>item.id===shape)?.label}</p>
-        <div className="swiper-no-swiping flex items-center gap-3">
-          <button type="button" aria-label="Ver forma anterior" onClick={()=>setShape(current=>HERO_SHAPES[(HERO_SHAPES.findIndex(item=>item.id===current)+2)%3].id)} className="min-h-8 px-2 text-white/80 hover:text-white">‹</button>
-          {HERO_SHAPES.map(item=><span key={item.id} aria-hidden="true" className="h-1.5 w-1.5 rounded-full transition-colors" style={{backgroundColor:item.id===shape?"white":"#ffffff44"}}/>)}
-          <button type="button" aria-label="Ver forma siguiente" onClick={()=>setShape(current=>HERO_SHAPES[(HERO_SHAPES.findIndex(item=>item.id===current)+1)%3].id)} className="min-h-8 px-2 text-white/80 hover:text-white">›</button>
-          {!reduceMotion&&<button type="button" aria-label={paused?"Reproducir carrusel":"Pausar carrusel"} onClick={()=>setPaused(value=>!value)} className="min-h-8 px-2 text-xs text-white/80">{paused?"▶":"Ⅱ"}</button>}
+      <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-1 md:items-end md:gap-1">
+        <p className="text-[10px] uppercase tracking-[.14em] text-white/95 md:tracking-[.18em] md:text-white/85" aria-live={paused||reduceMotion?"polite":"off"}>{solidColorNames[color]} · {HERO_SHAPES.find(item=>item.id===shape)?.label}</p>
+        <div className="swiper-no-swiping order-first flex items-center gap-2 md:order-none md:gap-3">
+          <button type="button" aria-label="Ver forma anterior" onClick={()=>setShape(current=>HERO_SHAPES[(HERO_SHAPES.findIndex(item=>item.id===current)+2)%3].id)} className="min-h-10 min-w-10 px-2 md:min-h-8 md:min-w-0 text-white/80 hover:text-white">‹</button>
+          {HERO_SHAPES.map(item=><span key={item.id} aria-hidden="true" className="h-1 w-1 rounded-full transition-colors md:h-1.5 md:w-1.5" style={{backgroundColor:item.id===shape?"white":"#ffffff44"}}/>)}
+          <button type="button" aria-label="Ver forma siguiente" onClick={()=>setShape(current=>HERO_SHAPES[(HERO_SHAPES.findIndex(item=>item.id===current)+1)%3].id)} className="min-h-10 min-w-10 px-2 md:min-h-8 md:min-w-0 text-white/80 hover:text-white">›</button>
+          {!reduceMotion&&<button type="button" aria-label={paused?"Reproducir carrusel":"Pausar carrusel"} onClick={()=>setPaused(value=>!value)} className="min-h-10 min-w-10 px-2 md:min-h-8 md:min-w-0 text-xs text-white/80">{paused ? <svg aria-hidden="true" className="mx-auto h-3 w-3 fill-current" viewBox="0 0 12 12"><path d="M3 1.5v9L10.5 6z"/></svg> : "Ⅱ"}</button>}
         </div>
-        <div className="swiper-no-swiping flex gap-1" role="group" aria-label="Previsualizar color del mat">
-          {HERO_COLORS.map(item=><button key={item} type="button" aria-label={solidColorNames[item]} aria-pressed={item===color} onClick={()=>setColor(item)} className="flex h-10 w-10 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-offset-2" style={{border:item===color?"1px solid white":"1px solid transparent"}}><span className="h-6 w-6 rounded-full border border-white/30" style={{backgroundColor:item}}/></button>)}
+        <div className="swiper-no-swiping flex gap-0 md:gap-1" role="group" aria-label="Previsualizar color del mat">
+          {HERO_COLORS.map(item=><button key={item} type="button" aria-label={solidColorNames[item]} aria-pressed={item===color} onClick={()=>setColor(item)} className="flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-offset-2 md:h-10 md:w-10"><span className="h-5 w-5 rounded-full border border-white/30 outline-white md:h-6 md:w-6" style={{backgroundColor:item, outline:item===color?"1px solid white":"none", outlineOffset:"7px"}}/></button>)}
         </div>
-        <a href={href} className="mt-1 inline-flex min-h-12 items-center gap-8 rounded-full bg-[#fff5e9] md:mt-0 px-8 py-3 text-sm font-medium text-[#332823] focus-visible:outline focus-visible:outline-offset-4">Crea tu Mat <span aria-hidden="true">↗</span></a>
+        <a
+          href={href}
+          style={{
+            "--mat-button": color,
+            "--mat-ink": color === "#D5CEBC" || color === "#F2DADD" ? "#332823" : "#fff",
+          } as CSSProperties}
+          className="mt-2 inline-flex min-h-12 min-w-[10.5rem] items-center justify-center gap-8 rounded-full bg-[var(--mat-button)] px-8 py-3 text-sm font-medium text-[color:var(--mat-ink)] ring-1 ring-inset ring-white/25 focus-visible:outline focus-visible:outline-offset-4 md:mt-0 md:min-w-0 md:bg-[#fff5e9] md:text-[#332823] md:ring-0"
+        >
+          Crea tu Mat <span className="hidden md:inline" aria-hidden="true">↗</span>
+        </a>
       </div>
     </div>
   </div>;
