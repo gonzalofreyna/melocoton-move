@@ -81,7 +81,7 @@ function ImmersiveMat({href,isMain,reduceMotion,active}:{href:string;isMain:bool
             "--mat-button": color,
             "--mat-ink": color === "#D5CEBC" || color === "#F2DADD" ? "#332823" : "#fff",
           } as CSSProperties}
-          className="mt-2 inline-flex min-h-12 min-w-[10.5rem] items-center justify-center gap-8 rounded-full bg-[var(--mat-button)] px-8 py-3 text-sm font-medium text-[color:var(--mat-ink)] ring-1 ring-inset ring-white/25 focus-visible:outline focus-visible:outline-offset-4 md:mt-0 md:min-w-0 md:bg-[#fff5e9] md:text-[#332823] md:ring-0"
+          className="mt-2 inline-flex min-h-12 min-w-[10.5rem] items-center justify-center gap-8 rounded-full bg-[var(--mat-button)] px-8 py-3 text-sm font-medium text-[color:var(--mat-ink)] ring-1 ring-inset ring-white/25 motion-safe:max-md:[transition:background-color_650ms_ease-in-out,color_325ms_step-end] focus-visible:outline focus-visible:outline-offset-4 md:mt-0 md:min-w-0 md:bg-[#fff5e9] md:text-[#332823] md:ring-0"
         >
           Crea tu Mat <span className="hidden md:inline" aria-hidden="true">↗</span>
         </a>
