@@ -8,7 +8,7 @@ test("10% from 1 to 4: correct Stripe line and no MSI",()=>{
  assert.equal(p.line_items[0].quantity,n);
  assert.equal(p.line_items[0].price_data.unit_amount,125910);
  assert.equal(p.payment_method_options.card.installments.enabled,false);
- assert.equal(p.metadata.pricingVersion,"v2");
+ assert.equal(p.metadata.pricingVersion,"v3");
  }
 });
 test("15% + MSI from 5 and 20% contado: Stripe totals match quote",()=>{

@@ -1,3 +1,4 @@
+import { pricingConfig, revision } from "./config.mjs";
 import { validateQuote } from "./index.mjs";
 import { getStripeSecret } from "./stripe-secret.mjs";
 
@@ -19,8 +20,8 @@ export function checkoutConfiguration(env = process.env) {
   return { origin: origin.origin };
 }
 
-export function buildCheckoutParameters(body, origin) {
-  const quote = validateQuote(body);
+export function buildCheckoutParameters(body, origin, pricing = pricingConfig()) {
+  const quote = validateQuote(body, pricing);
   const unitAmount = quote.discountedUnitCents;
   // Stripe's line item total must equal the server quote, including odd quantities.
   const itemQuantity = quote.quantity;
@@ -38,7 +39,7 @@ export function buildCheckoutParameters(body, origin) {
           unit_amount: unitAmount,
           product_data: {
             name: "Mat profesional personalizado — Melocotón Move",
-            description: quote.promotion === "volume20" ? "20% de descuento por pago de contado desde 5 mats. Envío gratis incluido." : quote.promotion === "msi15" ? "15% de descuento con opción de 3 MSI desde 5 mats. Envío gratis incluido." : "10% de descuento de 1 a 4 mats. Envío gratis incluido.",
+            description: `${quote.discountPercent}% de descuento ${quote.installmentsAllowed ? "con opción de 3 MSI" : "de contado"}. Envío gratis incluido. Entrega estimada en ${quote.deliveryBusinessDays} días hábiles.`,
           },
         },
         quantity: itemQuantity,
@@ -57,9 +58,11 @@ export function buildCheckoutParameters(body, origin) {
       quantity: String(quote.quantity),
       freeUnits: String(quote.freeUnits),
       priceCents: String(quote.unitPriceCents),
-      pricingVersion: "v2",
+      pricingVersion: "v3",
+      pricingSnapshot: revision(pricing),
+      discountPercent: String(quote.discountPercent),
       totalCents: String(quote.totalCents),
-      deliveryBusinessDays: "45",
+      deliveryBusinessDays: String(quote.deliveryBusinessDays),
       shippingPolicy: "free",
       designStatus: "pending_contact",
     },
@@ -71,12 +74,22 @@ export function buildCheckoutParameters(body, origin) {
 
 export async function createCheckout(event, env = process.env) {
   const config = checkoutConfiguration(env);
-  if (!config) return json(503, { ok: false, code: "CHECKOUT_NOT_READY", message: "El pago personalizado todavía no está disponible." });
   let params;
   try {
     if (typeof event.body !== "string" || event.body.length > 8192 || event.isBase64Encoded) throw new TypeError();
-    params = buildCheckoutParameters(JSON.parse(event.body), config.origin);
+    const body = JSON.parse(event.body);
+    const pricing = pricingConfig(env);
+    if (body?.action === "pricing" && Object.keys(body).length === 1) {
+      return json(200, { ok: true, pricing, revision: revision(pricing) });
+    }
+    if (!config) return json(503, { ok: false, code: "CHECKOUT_NOT_READY", message: "El pago personalizado todavía no está disponible." });
+    // Old storefronts only understand the original prices.
+    if (body?.revision === undefined && revision(pricing) !== revision(pricingConfig({}))) {
+      throw new Error("STALE_PRICING");
+    }
+    params = buildCheckoutParameters(body, config.origin, pricing);
   } catch (err) {
+    if (err.message === "STALE_PRICING") return json(409, { ok: false, message: "Los precios cambiaron. Revisa el nuevo total antes de continuar." });
     if (err instanceof TypeError || err instanceof RangeError || err instanceof SyntaxError) return json(400, { ok: false, message: "Cantidad o promoción inválida." });
     return json(503, { ok: false, message: "No se pudo validar el importe." });
   }

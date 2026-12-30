@@ -1,7 +1,8 @@
+import { pricingConfig, revision } from "./config.mjs";
 import { handleStripeWebhook } from "./webhook.mjs";
 import { createCheckout } from "./payments.mjs";
 import { getCheckoutSession } from "./session.mjs";
-import { quotePersonalizedMats, PERSONALIZED_MAT_UNIT_PRICE_MXN } from "./personalized-mat-pricing.mjs";
+import { quotePersonalizedMats } from "./personalized-mat-pricing.mjs";
 
 const headers = { "Content-Type": "application/json", "Cache-Control": "no-store" };
 const corsHeaders = (event) => {
@@ -17,12 +18,15 @@ const corsHeaders = (event) => {
 };
 const respond = (statusCode, data) => ({ statusCode, headers, body: JSON.stringify(data) });
 
-export function validateQuote(body) {
+export function validateQuote(body, config = pricingConfig()) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new TypeError("Solicitud invalida");
-  if (Object.keys(body).some((key) => !["quantity", "promotion"].includes(key))) {
+  if (Object.keys(body).some((key) => !["quantity", "promotion", "revision"].includes(key))) {
     throw new TypeError("Parametros no autorizados");
   }
-  return quotePersonalizedMats(body, PERSONALIZED_MAT_UNIT_PRICE_MXN);
+  if (body.revision !== undefined && body.revision !== revision(config)) {
+    throw new Error("STALE_PRICING");
+  }
+  return quotePersonalizedMats(body, config);
 }
 
 export async function handler(event) {
